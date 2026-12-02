@@ -1,95 +1,229 @@
 package scanread
 
 import (
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
 	"cafe-discovery/internal/domain"
 
-	"github.com/google/uuid"
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 )
 
-func TestWalletRowToEntity_CopiesDelegations(t *testing.T) {
+const (
+	rowID     = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+	rowUserID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	rowAddr   = "0x1111111111111111111111111111111111111111"
+	rowTarget = "0x2222222222222222222222222222222222222222"
+	rowTxHash = "0x3333333333333333333333333333333333333333333333333333333333333333"
+)
+
+// decodeRow decodes a row literal as the client does.
+func decodeRow(t *testing.T, raw string) WalletScanRowWire {
+	t.Helper()
+	var w WalletScanRowWire
+	if err := json.Unmarshal([]byte(raw), &w); err != nil {
+		t.Fatalf("decode row: %v", err)
+	}
+	return w
+}
+
+func u64(v uint64) *uint64 { return &v }
+func bptr(v bool) *bool    { return &v }
+
+// CA1.2, CA1.3, CA1.5, CA2.1, CA2.2, CA2.6
+func TestWalletRowToEntity_EOA(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
-	target := "0x1111111111111111111111111111111111111111"
-	raw := `[{"chain_id":1,"delegated_address":"` + target + `"}]`
-	ent, err := WalletRowToEntity(WalletScanRowWire{
-		ID:                uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa").String(),
-		UserID:            uuid.MustParse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb").String(),
-		Address:           "0xabc",
-		Type:              string(domain.AccountTypeEOA),
-		Algorithm:         string(domain.AlgorithmECDSAsecp256k1),
-		NISTLevel:         1,
-		IsEOA:             true,
-		Networks:          `["ethereum"]`,
-		Delegations:       raw,
-		Status:            "SUCCESS",
-		PublicKey:         "0x04abcd",
-		TransactionHash:   "0xhash",
-		ExposedNetwork:    "ethereum",
-		PublicKeyRecovery: "recovered",
-		ScannedAt:         "2026-10-05T08:47:00Z",
-		CreatedAt:         now,
-		UpdatedAt:         now,
-	})
+	w := decodeRow(t, `{
+		"id":"`+rowID+`","user_id":"`+rowUserID+`","address":"`+rowAddr+`",
+		"account_type":"eoa","observed_at":"2026-10-05T08:47:00Z",
+		"chains":[
+			{"chain_id":1,"qualification":"eoa","nonce":3,"key_exposed":true},
+			{"chain_id":31337,"qualification":"eoa","key_exposed":true}
+		],
+		"unobserved_chain_ids":[31338],
+		"anomalies":[],
+		"related_addresses":[
+			{"chain_id":31337,"role":"delegation_target","address":"`+rowTarget+`","enrichment_id":"ignored-key"}
+		],
+		"algorithm":"ECDSA-secp256k1","nist_level":1,"key_exposed":true,
+		"public_key":"0x04abcd","transaction_hash":"0xhash","exposed_network":"ethereum",
+		"public_key_recovery":"recovered","risk_score":7.5,"status":"SUCCESS",
+		"created_at":"2026-10-05T08:40:00Z","updated_at":"2026-10-05T08:48:00Z"
+	}`)
+	ent, err := WalletRowToEntity(w)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("WalletRowToEntity: %v", err)
 	}
-	if ent.Delegations != raw {
-		t.Fatalf("stored delegations = %q", ent.Delegations)
+	if ent.ID.String() != rowID || ent.UserID.String() != rowUserID || ent.Address != rowAddr {
+		t.Fatalf("identifiers = %s %s %s", ent.ID, ent.UserID, ent.Address)
 	}
-	if ent.PublicKeyRecovery != domain.PublicKeyRecoveryRecovered {
-		t.Fatalf("public_key_recovery = %q", ent.PublicKeyRecovery)
+	if ent.AccountType != addressv1.AccountTypeEOA {
+		t.Fatalf("account_type = %q", ent.AccountType)
 	}
-	if ent.ScannedAt == nil || !ent.ScannedAt.Equal(time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)) {
-		t.Fatalf("scanned_at = %v", ent.ScannedAt)
+	if ent.ObservedAt == nil || !ent.ObservedAt.Equal(time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)) {
+		t.Fatalf("observed_at = %v", ent.ObservedAt)
 	}
-	if ent.Type != domain.AccountTypeEOA {
-		t.Fatalf("type = %q", ent.Type)
+	wantChains := []addressv1.Chain{
+		{ChainID: 1, Qualification: addressv1.QualificationEOA, Nonce: u64(3), KeyExposed: bptr(true)},
+		{ChainID: 31337, Qualification: addressv1.QualificationEOA, KeyExposed: bptr(true)},
 	}
-	out := ent.ToScanResult()
-	if len(out.Delegations) != 1 || out.Delegations[0].ChainID != 1 || out.Delegations[0].DelegatedAddress != target {
-		t.Fatalf("parsed delegations = %#v", out.Delegations)
+	if !reflect.DeepEqual(ent.Chains, wantChains) {
+		t.Fatalf("chains = %#v", ent.Chains)
 	}
-	if out.PublicKey != "0x04abcd" || out.TransactionHash != "0xhash" || out.ExposedNetwork != "ethereum" {
-		t.Fatalf("recovery proof = %#v", out)
+	if ent.Chains[1].Nonce != nil {
+		t.Fatalf("designator chain nonce = %v, want nil", *ent.Chains[1].Nonce)
 	}
-	if out.PublicKeyRecovery != domain.PublicKeyRecoveryRecovered {
-		t.Fatalf("public_key_recovery = %q", out.PublicKeyRecovery)
+	if !reflect.DeepEqual(ent.UnobservedChainIDs, []int64{31338}) {
+		t.Fatalf("unobserved_chain_ids = %v", ent.UnobservedChainIDs)
 	}
-	if !out.ScannedAt.Equal(time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)) {
-		t.Fatalf("scanned_at = %s", out.ScannedAt)
+	if ent.Anomalies == nil || len(ent.Anomalies) != 0 {
+		t.Fatalf("anomalies = %#v, want empty non-nil", ent.Anomalies)
+	}
+	wantRel := []domain.RelatedAddress{{ChainID: 31337, Role: addressv1.RelatedRoleDelegationTarget, Address: rowTarget}}
+	if !reflect.DeepEqual(ent.RelatedAddresses, wantRel) {
+		t.Fatalf("related_addresses = %#v", ent.RelatedAddresses)
+	}
+	if ent.Algorithm != domain.AlgorithmECDSAsecp256k1 || ent.NISTLevel != 1 || !ent.KeyExposed ||
+		ent.PublicKey != "0x04abcd" || ent.TransactionHash != "0xhash" || ent.ExposedNetwork != "ethereum" ||
+		ent.PublicKeyRecovery != domain.PublicKeyRecoveryRecovered || ent.RiskScore != 7.5 || ent.Status != "SUCCESS" {
+		t.Fatalf("kept columns = %#v", ent)
+	}
+	if !ent.CreatedAt.Equal(time.Date(2026, 10, 5, 8, 40, 0, 0, time.UTC)) ||
+		!ent.UpdatedAt.Equal(time.Date(2026, 10, 5, 8, 48, 0, 0, time.UTC)) {
+		t.Fatalf("timestamps = %v %v", ent.CreatedAt, ent.UpdatedAt)
 	}
 }
 
-func TestWalletRowToEntity_UnknownTypeAndEmptyDelegations(t *testing.T) {
+// CA1.1, CA1.7
+func TestWalletRowToEntity_ContractWithAnomaly(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
-	for _, raw := range []string{"", "null", "[]", "not-json"} {
-		ent, err := WalletRowToEntity(WalletScanRowWire{
-			ID:          uuid.NewString(),
-			UserID:      uuid.NewString(),
-			Address:     "0xabc",
-			Type:        string(domain.AccountTypeUnknown),
-			Delegations: raw,
-			Networks:    "[]",
-			Status:      "SUCCESS",
-			CreatedAt:   now,
-			UpdatedAt:   now,
+	w := decodeRow(t, `{
+		"id":"`+rowID+`","user_id":"`+rowUserID+`","address":"`+rowAddr+`",
+		"account_type":"contract","observed_at":"2026-10-05T08:47:00Z",
+		"chains":[
+			{"chain_id":1,"qualification":"contract","nonce":5},
+			{"chain_id":31337,"qualification":"not_deployed"}
+		],
+		"unobserved_chain_ids":[],
+		"anomalies":["contract_with_eoa_activity"],
+		"related_addresses":[
+			{"chain_id":31337,"role":"delegation_target","address":"`+rowTarget+`"},
+			{"chain_id":1,"role":"deployer","address":"`+rowTarget+`","creation_tx_hash":"`+rowTxHash+`"}
+		],
+		"status":"SUCCESS","created_at":"2026-10-05T08:40:00Z","updated_at":"2026-10-05T08:48:00Z"
+	}`)
+	ent, err := WalletRowToEntity(w)
+	if err != nil {
+		t.Fatalf("WalletRowToEntity: %v", err)
+	}
+	if ent.AccountType != addressv1.AccountTypeContract {
+		t.Fatalf("account_type = %q", ent.AccountType)
+	}
+	if len(ent.Chains) != 2 ||
+		ent.Chains[0].Qualification != addressv1.QualificationContract ||
+		ent.Chains[1].Qualification != addressv1.QualificationNotDeployed {
+		t.Fatalf("chains = %#v", ent.Chains)
+	}
+	if !reflect.DeepEqual(ent.Anomalies, []addressv1.Anomaly{addressv1.AnomalyContractWithEOAActivity}) {
+		t.Fatalf("anomalies = %v", ent.Anomalies)
+	}
+	wantRel := []domain.RelatedAddress{
+		{ChainID: 31337, Role: addressv1.RelatedRoleDelegationTarget, Address: rowTarget},
+		{ChainID: 1, Role: addressv1.RelatedRoleDeployer, Address: rowTarget, CreationTxHash: rowTxHash},
+	}
+	if !reflect.DeepEqual(ent.RelatedAddresses, wantRel) {
+		t.Fatalf("related_addresses = %#v", ent.RelatedAddresses)
+	}
+}
+
+// CA1.4: a scan that is not completed carries no account type.
+func TestWalletRowToEntity_NotCompleted(t *testing.T) {
+	t.Parallel()
+	w := decodeRow(t, `{
+		"id":"`+rowID+`","user_id":"`+rowUserID+`","address":"`+rowAddr+`",
+		"account_type":"","chains":[],"unobserved_chain_ids":[],"anomalies":[],
+		"status":"RUNNING","created_at":"2026-10-05T08:40:00Z","updated_at":"2026-10-05T08:40:00Z"
+	}`)
+	ent, err := WalletRowToEntity(w)
+	if err != nil {
+		t.Fatalf("WalletRowToEntity: %v", err)
+	}
+	if ent.AccountType != "" || ent.ObservedAt != nil {
+		t.Fatalf("account_type = %q observed_at = %v", ent.AccountType, ent.ObservedAt)
+	}
+	if ent.Chains == nil || ent.UnobservedChainIDs == nil || ent.Anomalies == nil || ent.RelatedAddresses == nil {
+		t.Fatalf("lists must be non-nil: %#v", ent)
+	}
+	if len(ent.Chains)+len(ent.UnobservedChainIDs)+len(ent.Anomalies)+len(ent.RelatedAddresses) != 0 {
+		t.Fatalf("lists must be empty: %#v", ent)
+	}
+}
+
+// A row without any list key (nil slices after decoding) still gives empty non-nil lists.
+func TestWalletRowToEntity_NilListsBecomeEmpty(t *testing.T) {
+	t.Parallel()
+	w := decodeRow(t, `{"id":"`+rowID+`","user_id":"`+rowUserID+`","address":"`+rowAddr+`","status":"RUNNING"}`)
+	ent, err := WalletRowToEntity(w)
+	if err != nil {
+		t.Fatalf("WalletRowToEntity: %v", err)
+	}
+	if ent.Chains == nil || ent.UnobservedChainIDs == nil || ent.Anomalies == nil || ent.RelatedAddresses == nil {
+		t.Fatalf("lists must be non-nil: %#v", ent)
+	}
+}
+
+// CA1.4: only the three account types or "" are accepted.
+func TestWalletRowToEntity_RejectsDefects(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		row  string
+		want string
+	}{
+		{"account_type", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","account_type":"smart_account"}`, "wallet scan row: account_type"},
+		{"observed_at", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","account_type":"eoa","observed_at":"not-a-time"}`, "wallet scan row: observed_at"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ent, err := WalletRowToEntity(decodeRow(t, tc.row))
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if ent != nil {
+				t.Fatalf("entity = %#v, want nil", ent)
+			}
 		})
+	}
+}
+
+func TestWalletRowToEntity_AcceptsEveryAccountType(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"eoa", "contract", "blank"} {
+		w := decodeRow(t, `{"id":"`+rowID+`","user_id":"`+rowUserID+`","account_type":"`+at+`"}`)
+		ent, err := WalletRowToEntity(w)
 		if err != nil {
-			t.Fatalf("raw %q: %v", raw, err)
+			t.Fatalf("%s: %v", at, err)
 		}
-		if ent.Type != domain.AccountTypeUnknown {
-			t.Fatalf("type = %q", ent.Type)
+		if string(ent.AccountType) != at {
+			t.Fatalf("account_type = %q, want %q", ent.AccountType, at)
 		}
-		out := ent.ToScanResult()
-		if out.Type != domain.AccountTypeUnknown {
-			t.Fatalf("dto type = %q", out.Type)
-		}
-		if out.Delegations == nil || len(out.Delegations) != 0 {
-			t.Fatalf("delegations for %q = %#v", raw, out.Delegations)
-		}
+	}
+}
+
+func TestOptionalTime(t *testing.T) {
+	t.Parallel()
+	got, err := optionalTime("")
+	if err != nil || got != nil {
+		t.Fatalf("empty: %v %v", got, err)
+	}
+	got, err = optionalTime("2026-10-05T08:47:00Z")
+	if err != nil || got == nil || !got.Equal(time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)) {
+		t.Fatalf("valid: %v %v", got, err)
+	}
+	if _, err = optionalTime("not-a-time"); err == nil {
+		t.Fatal("want an error for an unparsable time")
 	}
 }
