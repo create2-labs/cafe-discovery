@@ -1,38 +1,47 @@
 package scanread
 
 import (
+	"errors"
 	"strings"
 	"time"
 
 	"cafe-discovery/internal/domain"
 
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/google/uuid"
 )
 
 // WalletScanRowWire mirrors cafe-persistence internal scan v1 wallet row JSON.
 type WalletScanRowWire struct {
-	ID                string  `json:"id"`
-	UserID            string  `json:"user_id"`
-	Address           string  `json:"address"`
-	Type              string  `json:"type"`
-	Algorithm         string  `json:"algorithm"`
-	NISTLevel         int     `json:"nist_level"`
-	KeyExposed        bool    `json:"key_exposed"`
-	PublicKey         string  `json:"public_key"`
-	TransactionHash   string  `json:"transaction_hash"`
-	ExposedNetwork    string  `json:"exposed_network"`
-	PublicKeyRecovery string  `json:"public_key_recovery"`
-	IsEOA             bool    `json:"is_eoa"`
-	IsERC4337         bool    `json:"is_erc4337"`
-	RiskScore         float64 `json:"risk_score"`
-	Networks          string  `json:"networks"`
-	Delegations       string  `json:"delegations"`
-	Connections       string  `json:"connections"`
-	Status            string  `json:"status"`
-	Error             string  `json:"error"`
-	ScannedAt         string  `json:"scanned_at"`
-	CreatedAt         string  `json:"created_at"`
-	UpdatedAt         string  `json:"updated_at"`
+	ID                 string               `json:"id"`
+	UserID             string               `json:"user_id"`
+	Address            string               `json:"address"`
+	AccountType        string               `json:"account_type"`
+	ObservedAt         string               `json:"observed_at"`
+	Chains             []addressv1.Chain    `json:"chains"`
+	UnobservedChainIDs []int64              `json:"unobserved_chain_ids"`
+	Anomalies          []addressv1.Anomaly  `json:"anomalies"`
+	RelatedAddresses   []RelatedAddressWire `json:"related_addresses"`
+	Algorithm          string               `json:"algorithm"`
+	NISTLevel          int                  `json:"nist_level"`
+	KeyExposed         bool                 `json:"key_exposed"`
+	PublicKey          string               `json:"public_key"`
+	TransactionHash    string               `json:"transaction_hash"`
+	ExposedNetwork     string               `json:"exposed_network"`
+	PublicKeyRecovery  string               `json:"public_key_recovery"`
+	RiskScore          float64              `json:"risk_score"`
+	Status             string               `json:"status"`
+	Error              string               `json:"error"`
+	CreatedAt          string               `json:"created_at"`
+	UpdatedAt          string               `json:"updated_at"`
+}
+
+// RelatedAddressWire is one item of related_addresses in a wallet row.
+type RelatedAddressWire struct {
+	ChainID        int64  `json:"chain_id"`
+	Role           string `json:"role"`
+	Address        string `json:"address"`
+	CreationTxHash string `json:"creation_tx_hash"`
 }
 
 // TLSScanRowWire mirrors cafe-persistence internal scan v1 TLS row JSON.
@@ -90,6 +99,7 @@ type ListTLSDefaultsWire struct {
 }
 
 // WalletRowToEntity maps a persistence wallet row to a Discovery domain entity.
+// A row it cannot map is a Persistence defect; the error names the field only.
 func WalletRowToEntity(w WalletScanRowWire) (*domain.ScanResultEntity, error) {
 	id, err := uuid.Parse(strings.TrimSpace(w.ID))
 	if err != nil {
@@ -107,30 +117,54 @@ func WalletRowToEntity(w WalletScanRowWire) (*domain.ScanResultEntity, error) {
 	if err != nil {
 		return nil, err
 	}
+	accountType := addressv1.AccountType(w.AccountType)
+	if accountType != "" && !accountType.IsValid() {
+		return nil, errors.New("wallet scan row: account_type")
+	}
+	observedAt, err := optionalTime(w.ObservedAt)
+	if err != nil {
+		return nil, errors.New("wallet scan row: observed_at")
+	}
+	related := make([]domain.RelatedAddress, 0, len(w.RelatedAddresses))
+	for _, r := range w.RelatedAddresses {
+		related = append(related, domain.RelatedAddress{
+			ChainID:        r.ChainID,
+			Role:           addressv1.RelatedRole(r.Role),
+			Address:        r.Address,
+			CreationTxHash: r.CreationTxHash,
+		})
+	}
 	return &domain.ScanResultEntity{
-		ID:                id,
-		UserID:            userID,
-		Address:           w.Address,
-		Type:              domain.AccountType(w.Type),
-		Algorithm:         domain.Algorithm(w.Algorithm),
-		NISTLevel:         domain.NISTLevel(w.NISTLevel),
-		KeyExposed:        w.KeyExposed,
-		PublicKey:         w.PublicKey,
-		TransactionHash:   w.TransactionHash,
-		ExposedNetwork:    w.ExposedNetwork,
-		PublicKeyRecovery: domain.PublicKeyRecovery(w.PublicKeyRecovery),
-		IsEOA:             w.IsEOA,
-		IsERC4337:         w.IsERC4337,
-		RiskScore:         w.RiskScore,
-		Networks:          w.Networks,
-		Delegations:       w.Delegations,
-		Connections:       w.Connections,
-		Status:            w.Status,
-		Error:             w.Error,
-		ScannedAt:         optionalTime(w.ScannedAt),
-		CreatedAt:         createdAt,
-		UpdatedAt:         updatedAt,
+		ID:                 id,
+		UserID:             userID,
+		Address:            w.Address,
+		Algorithm:          domain.Algorithm(w.Algorithm),
+		NISTLevel:          domain.NISTLevel(w.NISTLevel),
+		KeyExposed:         w.KeyExposed,
+		PublicKey:          w.PublicKey,
+		TransactionHash:    w.TransactionHash,
+		ExposedNetwork:     w.ExposedNetwork,
+		PublicKeyRecovery:  domain.PublicKeyRecovery(w.PublicKeyRecovery),
+		RiskScore:          w.RiskScore,
+		Status:             w.Status,
+		Error:              w.Error,
+		CreatedAt:          createdAt,
+		UpdatedAt:          updatedAt,
+		AccountType:        accountType,
+		ObservedAt:         observedAt,
+		Chains:             nonNil(w.Chains),
+		UnobservedChainIDs: nonNil(w.UnobservedChainIDs),
+		Anomalies:          nonNil(w.Anomalies),
+		RelatedAddresses:   related,
 	}, nil
+}
+
+// nonNil returns an empty non-nil slice for a nil one, so that every encoder writes [].
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 // TLSRowToEntity maps a persistence TLS row to a Discovery domain entity.
@@ -184,12 +218,16 @@ func TLSRowToEntity(w TLSScanRowWire) (*domain.TLSScanResultEntity, error) {
 	return ent, nil
 }
 
-func optionalTime(value string) *time.Time {
-	parsed, err := parseTime(value)
-	if err != nil || parsed.IsZero() {
-		return nil
+// optionalTime maps an empty value to nil and parses any other.
+func optionalTime(value string) (*time.Time, error) {
+	if strings.TrimSpace(value) == "" {
+		return nil, nil
 	}
-	return &parsed
+	t, err := parseTime(value)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
 }
 
 func parseTime(value string) (time.Time, error) {

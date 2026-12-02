@@ -77,7 +77,11 @@ func (c *Client) GetWalletScan(ctx context.Context, userID uuid.UUID, tenantID s
 		}
 		return nil, err
 	}
-	return scanread.WalletRowToEntity(wire)
+	ent, err := scanread.WalletRowToEntity(wire)
+	if err != nil {
+		return nil, scanread.ErrUnavailable
+	}
+	return ent, nil
 }
 
 func (c *Client) ListTLSScans(ctx context.Context, userID uuid.UUID, tenantID string, limit, offset int) ([]*domain.TLSScanResultEntity, int64, error) {

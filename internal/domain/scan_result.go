@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
@@ -34,6 +35,14 @@ type ScanResultEntity struct {
 	CreatedAt         time.Time         `json:"created_at"`
 	UpdatedAt         time.Time         `json:"updated_at"`
 	DeletedAt         gorm.DeletedAt    `gorm:"index" json:"-"`
+
+	// Qualification read from cafe-persistence (internal scan v1 row); not local columns.
+	AccountType        addressv1.AccountType `gorm:"-" json:"-"`
+	ObservedAt         *time.Time            `gorm:"-" json:"-"`
+	Chains             []addressv1.Chain     `gorm:"-" json:"-"`
+	UnobservedChainIDs []int64               `gorm:"-" json:"-"`
+	Anomalies          []addressv1.Anomaly   `gorm:"-" json:"-"`
+	RelatedAddresses   []RelatedAddress      `gorm:"-" json:"-"`
 }
 
 // TableName specifies the table name for GORM

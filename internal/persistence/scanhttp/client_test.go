@@ -2,6 +2,7 @@ package scanhttp_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -150,5 +151,32 @@ func TestClientDeleteTLSScanUnavailable(t *testing.T) {
 	_, err := client.DeleteTLSScan(t.Context(), testUserID, "", testScanID)
 	if err != scanread.ErrUnavailable {
 		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+}
+
+// CA1.4: a row Discovery cannot map is a Persistence defect, never a 500 with its text.
+func TestGetWalletScanUnmappableRowIsUnavailable(t *testing.T) {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	rows := map[string]string{
+		"unknown account_type": `{"id":"` + testScanID.String() + `","user_id":"` + testUserID.String() + `","account_type":"x","created_at":"` + now + `","updated_at":"` + now + `"}`,
+		"chains is a string":   `{"id":"` + testScanID.String() + `","user_id":"` + testUserID.String() + `","chains":"oops","created_at":"` + now + `","updated_at":"` + now + `"}`,
+	}
+	path := scanhttp.V1Base + strings.ReplaceAll(scanhttp.WalletScanByID, "{scan_id}", testScanID.String())
+	for name, body := range rows {
+		t.Run(name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+				requireBearer(t, r)
+				_, _ = w.Write([]byte(body))
+			})
+			client := newTestClient(t, mux)
+			ent, err := client.GetWalletScan(t.Context(), testUserID, "tenant-a", testScanID)
+			if !errors.Is(err, scanread.ErrUnavailable) {
+				t.Fatalf("err = %v, want ErrUnavailable", err)
+			}
+			if ent != nil {
+				t.Fatalf("entity = %#v, want nil", ent)
+			}
+		})
 	}
 }
