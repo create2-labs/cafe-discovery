@@ -194,7 +194,7 @@ The application is designed to be scalable with a focus on performance.
 - Role: Messaging system for asynchronous communication
 - Note: NATS is managed in [cafe-infra](https://github.com/kantika-tech/cafe-infra)
 - Subjects:
-  - `cafe.discovery.wallet.scan`: Wallet scan requests
+  - `scan.requested.wallet`: Address scan requests (the scan kind keeps the inherited name `wallet`; the request carries `chain_ids`)
   - `cafe.discovery.tls.scan`: TLS scan requests
   - `scan.started`, `scan.completed`, `scan.failed`: Scan lifecycle events (consumed by persistence service)
   - `scan.ready`: Published by persistence when a scan result has been written to Redis (and PostgreSQL); consumed by the backend so GET requests can return the result
@@ -247,7 +247,7 @@ Scans are implemented as **plugins** registered in a central registry:
 
 - **`pkg/scan`**: Defines `ScanTarget`, `ScanResult`, `Plugin` interface (Descriptor, DecodeHTTP, DecodeMessage, Run), and a thread-safe **registry** (`Register`, `Get(kind)`, `GetBySubject`). Kinds: `tls`, `wallet`; plan limit keys: `endpoint` (TLS), `wallet`.
 - **TLS plugin** (`internal/scan/tls`): Implements `scan.Plugin` for TLS endpoint scans. Adapter wraps `domain.TLSScanResult` as `scan.ScanResult` while preserving the current v1 detail payload. Consumes NATS subject `cafe.discovery.tls.scan`.
-- **Wallet plugin** (`internal/scan/wallet`): Implements `scan.Plugin` for wallet scans. Adapter wraps `domain.ScanResult` as `scan.ScanResult`. Consumes NATS subject `cafe.discovery.wallet.scan`.
+- **Wallet plugin** (`internal/scan/wallet`): Implements `scan.Plugin` for wallet scans. Adapter wraps `domain.ScanResult` as `scan.ScanResult`. Consumes NATS subject `scan.requested.wallet`.
 
 Handlers validate requests (optionally via `plugin.DecodeHTTP`) and publish the same NATS messages as before. Workers unmarshal messages, call `plugin.DecodeMessage` then `plugin.Run`. Plan limits use kind-based constants (`scan.KindWallet`, `scan.PlanLimitKeyEndpoint`).
 
@@ -355,9 +355,9 @@ Client HTTP → Discovery  → NATS (publish) → Scanner → NATS (scan.started
 
 ### Data structure (CPM export contract)
 
-Discovery remains the **owner** of internal scan models and persistence (for example wallet scan results and `ScanResultEntity`). The **normative wire contract** for a wallet observation is defined in **`cafe-contracts`** (`observation/wallet/v01`, `event_type` `cafe.discovery.wallet.observed`, `event_version` `v0.1`).
+Discovery remains the **owner** of internal scan models and persistence (for example wallet scan results and `ScanResultEntity`). The **normative wire contract** for a wallet observation is defined in **`cafe-contracts`** (`observation/wallet/v01`, `event_type` `cafe.discovery.wallet.observed`, `event_version` `v0.1`). Discovery does not build that export; the persistence service does (see Runtime below). Discovery maps the networks stored in a scan row to numeric `chain_ids` for its v1 scan list and detail responses (`chainIDsForNetworks` in `internal/handler/discovery_v1_scans.go`), using `config.ChainConfig.ChainIDByNetwork()`, built from `blockchains[].name` and `chain_id`.
 
-**Runtime:** the **persistence service** publishes the JSON to NATS subject **`cafe.discovery.events.wallet.observed.v0_1`** (constant `cafenatsv01.NATSSubjectDiscoveryWalletObservedV01` in `cafe-contracts`) after a successful wallet `scan.completed` persistence path (Postgres + Redis + `scan.ready`). Publication is best-effort (logged on validation/publish failure; scan write is not rolled back).
+**Runtime:** the **persistence service** publishes the JSON to NATS subject **`cafe.discovery.events.wallet.observed.v0_1`** (constant `cafenatsv01.NATSSubjectDiscoveryWalletObservedV01` in `cafe-contracts`) after a successful wallet `scan.completed` persistence path, only when the scanned address is an `eoa` (Postgres + Redis + `scan.ready`). Publication is best-effort (logged on validation/publish failure; scan write is not rolled back).
 
 **Integration semantics (execution pack v0.7):** that message is an **observation / informational** event on the bus. **Crypto Policy Management (CPM)** must **not** treat it as an automatic trigger for policy assessment. Assessment is started only from an explicit command (e.g. **`policy.assessment.requested.v0.1`**) or equivalent API, as described in [`cafe_cpm_v1_prompts_0.7.md`](https://github.com/create2-labs/cafe-crypto-policy-mgt/blob/main/cafe_cpm_v1_prompts_0.7.md) in repository **`cafe-crypto-policy-mgt`**. The same wire types may be **embedded** in that command as a snapshot.
 
@@ -726,7 +726,7 @@ blockchains:
 ```
 
 Note:
-- Discovery **does not** call Moralis or blockchain RPC at runtime (orchestrator + NATS only). Wallet scans run in **`cafe-scanner-wallet`**, which consumes `rpc` and `moralis_chain_name` from the shared config and requires `MORALIS_API_KEY` (or a future Etherscan key) in its own environment — see **`cafe-scanner-wallet`** README and **`cafe-deploy`** compose.
+- Discovery **does not** call Moralis or blockchain RPC at runtime (orchestrator + NATS only). Wallet scans run in **`cafe-scanner-wallet`**, which reads each chain named in the request through the `rpc` setting of the shared config — see **`cafe-scanner-wallet`** README and **`cafe-deploy`** compose.
 - Environment variables always override values from `config.yaml` 
 - For local Docker Compose, use service names (e.g., `postgres`, `nats`, `redis`) as hostnames
 - The `CONFIG_PATH` environment variable can be used to specify a custom config file path (default: `config.yaml`)
@@ -942,7 +942,7 @@ docker run --network cafe-infra_observability --rm \
   cafe-discovery-backend:latest
 ```
 
-**Start the Wallet scanner** (`cafe-scanner-wallet`; requires Moralis or future Etherscan API key):
+**Start the Wallet scanner** (`cafe-scanner-wallet`):
 ```bash
 docker run --network cafe-infra_observability --rm \
   -p 8082:8081 \
@@ -951,7 +951,6 @@ docker run --network cafe-infra_observability --rm \
   -e DISCOVERY_SCANNER_TYPE=wallet \
   -e SCANNER_HEALTH_PORT=8081 \
   -e LOG_LEVEL=info \
-  -e MORALIS_API_KEY=your-api-key-here \
   -e POSTGRES_HOST=postgres \
   -e POSTGRES_PORT=5432 \
   -e POSTGRES_DATABASE=cafe \
@@ -959,11 +958,11 @@ docker run --network cafe-infra_observability --rm \
   -e POSTGRES_PASSWORD=cafe \
   -e NATS_URL=nats://nats:4222 \
   -e REDIS_URL=redis://redis:6379 \
-  oleglod/cafe-scanner-wallet:latest
+  oleglod/cafe-scanner-onchain:latest
 ```
 
 **Note:** 
-- Replace image names with the actual tags you built (e.g. `oleglod/cafe-discovery-backend:latest`, `oleglod/cafe-scanner-tls:latest`, `oleglod/cafe-scanner-wallet:latest`)
+- Replace image names with the actual tags you built (e.g. `oleglod/cafe-discovery-backend:latest`, `oleglod/cafe-scanner-tls:latest`, `oleglod/cafe-scanner-onchain:latest`)
 - The network `cafe-infra_observability` must exist (created by `cafe-infra`)
 - All environment variables can be overridden as needed
 - Using Docker Compose (Step 3) is recommended for easier management
@@ -2314,27 +2313,11 @@ For more information about the observability stack, see the [cafe-infra](https:/
 
 The application uses NATS for asynchronous message processing:
 
-- **Wallet scans**: API publishes to `cafe.discovery.wallet.scan`; the Wallet scanner (plugin) consumes messages, decodes with `plugin.DecodeMessage`, runs the scan with `plugin.Run`, and persists results.
+- **Wallet scans**: API publishes to `scan.requested.wallet`; the Wallet scanner (plugin) consumes messages, decodes with `plugin.DecodeMessage`, runs the scan with `plugin.Run`, and persists results.
 - **TLS scans**: API publishes to `cafe.discovery.tls.scan`; the TLS scanner (plugin) does the same. TLS scanning uses OQS for PQC support.
 - **Scalability**: scanner images are produced by dedicated repositories (`cafe-scanner-tls`, `cafe-scanner-wallet`).
 
 ## Development Tools
-
-### Wallet public-key CLIs (moved to `cafe-scanner-wallet`)
-
-Wallet recovery / scan CLIs no longer live in this repo. Use:
-
-```bash
-# RPC + transaction hash (no Moralis)
-cd ../cafe-scanner-wallet
-go run ./cmd/cli/wallet-scan <rpc-url> <tx-hash>
-
-# Address-based (Moralis + WalletScanEngine)
-export MORALIS_API_KEY=your_api_key_here
-go run ./cmd/cli/publickey --address 0x...
-```
-
-See [`cafe-scanner-wallet` README](https://github.com/create2-labs/cafe-scanner-wallet) and `cmd/cli/*/README.md` there.
 
 ### TLS / OQS dev tooling (moved to `cafe-scanner-tls`)
 
