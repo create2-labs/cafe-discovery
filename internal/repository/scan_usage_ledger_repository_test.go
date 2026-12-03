@@ -59,9 +59,9 @@ func TestScanUsageLedger_CountInFlightScans(t *testing.T) {
 	userID := uuid.New()
 
 	rows := []domain.ScanResultEntity{
-		{ID: uuid.New(), UserID: userID, Address: "0x1", Status: scan.StateRUNNING, Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1},
-		{ID: uuid.New(), UserID: userID, Address: "0x2", Status: scan.StateSUCCESS, Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1},
-		{ID: uuid.New(), UserID: userID, Address: "0x3", Status: scan.StateFAILED, Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1},
+		{ID: uuid.New(), UserID: userID, Address: "0x1", Status: scan.StateRUNNING, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1},
+		{ID: uuid.New(), UserID: userID, Address: "0x2", Status: scan.StateSUCCESS, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1},
+		{ID: uuid.New(), UserID: userID, Address: "0x3", Status: scan.StateFAILED, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatalf("seed: %v", err)
@@ -116,7 +116,7 @@ func TestScanUsageLedger_CountVisibleSuccessScans_ExcludesSoftDeleted(t *testing
 
 	row := domain.ScanResultEntity{
 		ID: scanID, UserID: userID, Address: "0xdel", Status: scan.StateSUCCESS,
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 	}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatalf("seed: %v", err)
@@ -301,7 +301,7 @@ func TestScanUsageLedger_Reserve_DoesNotDoubleCountInFlightWithLedger(t *testing
 	}
 	row := domain.ScanResultEntity{
 		ID: scanID, UserID: userID, Address: "0xrun", Status: scan.StateRUNNING,
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 	}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatalf("seed scan: %v", err)
@@ -321,7 +321,7 @@ func TestScanUsageLedger_Reserve_LegacyInFlightWithoutLedgerCountsTowardQuota(t 
 	userID := uuid.New()
 	row := domain.ScanResultEntity{
 		ID: uuid.New(), UserID: userID, Address: "0xlegacy", Status: scan.StatePENDING,
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 	}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatalf("seed scan: %v", err)
@@ -352,7 +352,7 @@ func TestScanUsageLedger_Reserve_CompletedScanDoesNotUseParallelSlot(t *testing.
 	}
 	row := domain.ScanResultEntity{
 		ID: scanID, UserID: userID, Address: "0xdone", Status: scan.StateSUCCESS,
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 	}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatalf("seed scan: %v", err)
@@ -376,7 +376,7 @@ func TestScanUsageLedger_Reserve_SoftDeletedResultIsNotAnOpenReservation(t *test
 	}
 	row := domain.ScanResultEntity{
 		ID: scanID, UserID: userID, Address: "0xdel", Status: scan.StateSUCCESS,
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 	}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatalf("seed scan: %v", err)
@@ -448,14 +448,14 @@ func TestListOpenScanReservations_TerminalResultIsExcluded(t *testing.T) {
 	}
 	if err := db.Create(&domain.ScanResultEntity{
 		ID: doneID, UserID: userID, Address: "0x1111111111111111111111111111111111111111",
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 		Status: scan.StateSUCCESS,
 	}).Error; err != nil {
 		t.Fatalf("seed success: %v", err)
 	}
 	if err := db.Create(&domain.ScanResultEntity{
 		ID: runningID, UserID: userID, Address: "0x2222222222222222222222222222222222222222",
-		Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
+		Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: domain.NISTLevel1,
 		Status: scan.StateRUNNING,
 	}).Error; err != nil {
 		t.Fatalf("seed running: %v", err)

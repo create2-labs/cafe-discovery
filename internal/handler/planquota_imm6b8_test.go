@@ -46,7 +46,7 @@ func TestIntegration_IMM6b8_CBOM404OnNonSuccess(t *testing.T) {
 			scanID := uuid.New()
 			ent := &domain.ScanResultEntity{
 				ID: scanID, UserID: userID, Address: "0xcbom",
-				Type: domain.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: 1,
+				Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: 1,
 				Status: tc.status, Error: tc.errMsg,
 			}
 			if err := repo.Create(ent); err != nil {
