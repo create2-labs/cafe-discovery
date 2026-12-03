@@ -5,7 +5,12 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 
+	"cafe-discovery/internal/domain"
+	"cafe-discovery/pkg/scan"
+
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"gopkg.in/yaml.v3"
 )
 
@@ -85,5 +90,39 @@ func TestWalletScanResultOpenAPI(t *testing.T) {
 	qualification := yamlMap(t, chainProps, "qualification")
 	if got := stringList(t, qualification["enum"]); !reflect.DeepEqual(got, []string{"blank", "contract", "eoa", "not_deployed"}) {
 		t.Fatalf("qualification enum = %v", got)
+	}
+}
+
+func TestWalletScanResultV1MatchesOpenAPI(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../openapi/discovery-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	result := yamlMap(t, yamlMap(t, yamlMap(t, doc, "components"), "schemas"), "WalletScanResult")
+	props := yamlMap(t, result, "properties")
+
+	observed := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
+	nonce, exposed := uint64(1), true
+	body := walletScanResultV1(&domain.ScanResultEntity{
+		Address:     "0x5555555555555555555555555555555555555555",
+		AccountType: addressv1.AccountTypeEOA,
+		ObservedAt:  &observed,
+		Chains:      []addressv1.Chain{{ChainID: 1, Qualification: addressv1.QualificationEOA, Nonce: &nonce, KeyExposed: &exposed}},
+		Status:      scan.StateSUCCESS,
+	})
+	for key := range body {
+		if _, ok := props[key]; !ok {
+			t.Errorf("served key %q is not a WalletScanResult property", key)
+		}
+	}
+	for _, key := range stringList(t, result["required"]) {
+		if _, ok := body[key]; !ok {
+			t.Errorf("required property %q is not served", key)
+		}
 	}
 }

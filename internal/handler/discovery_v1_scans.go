@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/url"
 	"slices"
 	"strconv"
@@ -180,17 +179,6 @@ func (h *DiscoveryHandler) GetDiscoveryV1WalletScan(c fiber.Ctx) error {
 // whatever its qualification (design §6.10). An unobserved chain does not match.
 func walletEntityMatchesChainID(e *domain.ScanResultEntity, want int64) bool {
 	return slices.ContainsFunc(e.Chains, func(c addressv1.Chain) bool { return c.ChainID == want })
-}
-
-func parseNetworksFromEntity(networksJSON string) []string {
-	if networksJSON == "" || networksJSON == "[]" {
-		return nil
-	}
-	var arr []string
-	if err := json.Unmarshal([]byte(networksJSON), &arr); err != nil {
-		return nil
-	}
-	return arr
 }
 
 // walletScanListItemV1 maps a row to ScanListItem (WORKPLAN §5.4.2): lifecycle synopsis only.

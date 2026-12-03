@@ -1481,13 +1481,20 @@ Response:
   "result": {
     "target_address": "0x742d35cc6634c0532925a3b844bc454e4438f44e",
     "chain_ids": [1, 137],
-    "wallet_type": "eoa",
+    "account_type": "eoa",
+    "chains": [
+      {"chain_id": 1, "qualification": "eoa", "nonce": 12, "key_exposed": true},
+      {"chain_id": 137, "qualification": "eoa", "nonce": 3, "key_exposed": true}
+    ],
+    "unobserved_chain_ids": [],
+    "related_addresses": [],
+    "anomalies": [],
     "current_pq_posture": "not_pq_ready",
     "algorithm": "ECDSA-secp256k1",
     "nist_level": 1,
     "risk_score": 0.85,
     "key_exposed": true,
-    "networks": ["ethereum-mainnet", "polygon"],
+    "observed_at": "2025-01-15T10:30:00Z",
     "scanned_at": "2025-01-15T10:30:00Z"
   }
 }
