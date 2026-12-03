@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	"cafe-discovery/internal/config"
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/internal/handler"
 	"cafe-discovery/pkg/scan"
 
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -89,16 +89,18 @@ func walletScanEntity(id, owner uuid.UUID, address string) *domain.ScanResultEnt
 		Algorithm: "ECDSA",
 		NISTLevel: 2,
 		IsEOA:     true,
-		Networks:  `["ethereum"]`,
 		Status:    scan.StateSUCCESS,
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
 }
 
-func walletScanEntityWithNetworks(id, owner uuid.UUID, address string, networks string, status string, createdAt time.Time) *domain.ScanResultEntity {
+func walletScanEntityWithChains(id, owner uuid.UUID, address string, chainIDs []int64, status string, createdAt time.Time) *domain.ScanResultEntity {
 	ent := walletScanEntity(id, owner, address)
-	ent.Networks = networks
+	nonce, exposed := uint64(1), true
+	for _, cid := range chainIDs {
+		ent.Chains = append(ent.Chains, addressv1.Chain{ChainID: cid, Qualification: addressv1.QualificationEOA, Nonce: &nonce, KeyExposed: &exposed})
+	}
 	ent.Status = status
 	ent.CreatedAt = createdAt
 	ent.UpdatedAt = createdAt
@@ -107,7 +109,7 @@ func walletScanEntityWithNetworks(id, owner uuid.UUID, address string, networks 
 
 func TestDiscoveryV1WalletScans_listWithoutPrincipalReturns401(t *testing.T) {
 	t.Parallel()
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(&memoryWalletScanRepo{}, nil)
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(&memoryWalletScanRepo{})
 	app := fiber.New(fiber.Config{})
 	app.Get("/wallets/scans", h.ListDiscoveryV1WalletScans)
 	req := httptest.NewRequest(http.MethodGet, "/wallets/scans", nil)
@@ -131,9 +133,7 @@ func TestDiscoveryV1WalletScans_listWithPrincipalReturns200Envelope(t *testing.T
 		},
 	}
 	app := fiber.New(fiber.Config{})
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
 		return c.Next()
@@ -171,15 +171,13 @@ func TestDiscoveryV1WalletScans_addressFilterReturnsAllExecutions(t *testing.T) 
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, `["ethereum"]`, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0b"), owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0a"), owner, address, `["ethereum"]`, scan.StateFAILED, time.Date(2026, 5, 11, 10, 10, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, []int64{1}, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0b"), owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0a"), owner, address, []int64{1}, scan.StateFAILED, time.Date(2026, 5, 11, 10, 10, 0, 0, time.UTC)),
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -222,15 +220,13 @@ func TestDiscoveryV1WalletScans_latestReturnsNewestCompletedOnly(t *testing.T) {
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, `["ethereum"]`, scan.StateFAILED, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(completedID, owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0a"), owner, address, `["ethereum"]`, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 10, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, []int64{1}, scan.StateFAILED, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
+				walletScanEntityWithChains(completedID, owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0a"), owner, address, []int64{1}, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 10, 0, 0, time.UTC)),
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -275,14 +271,12 @@ func TestDiscoveryV1WalletScans_latestReturnsEmptyWhenNoCompletedScanExists(t *t
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, `["ethereum"]`, scan.StateFAILED, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0b"), owner, address, `["ethereum"]`, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, []int64{1}, scan.StateFAILED, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0b"), owner, address, []int64{1}, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -315,7 +309,7 @@ func TestDiscoveryV1WalletScans_latestReturnsEmptyWhenNoCompletedScanExists(t *t
 
 func TestDiscoveryV1WalletScans_latestRequiresAddress(t *testing.T) {
 	t.Parallel()
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(&memoryWalletScanRepo{}, nil)
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(&memoryWalletScanRepo{})
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", uuid.MustParse("11111111-1111-1111-1111-111111111111"))
@@ -342,17 +336,12 @@ func TestDiscoveryV1WalletScans_latestChainIDReturnsNewestCompletedMatchingChain
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, `["polygon"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(ethereumID, owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, []int64{137}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
+				walletScanEntityWithChains(ethereumID, owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{
-			{Name: "ethereum", ChainID: 1},
-			{Name: "polygon", ChainID: 137},
-		},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -390,21 +379,20 @@ func TestDiscoveryV1WalletScans_chainIDFilterUsesAllAddressRowsBeforePagination(
 	address := "0x0802b015613ef6701192811e595e085a9c560caf"
 	ethOnly := uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0b")
 	ethAndPolygon := uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0a")
+	// CA2.2: chain 1 is only unobserved on this row, so the chain filter must not match it.
+	unobservedOnly := walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a09"), owner, address, []int64{137}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 5, 0, 0, time.UTC))
+	unobservedOnly.UnobservedChainIDs = []int64{1}
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, `["polygon"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(ethOnly, owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(ethAndPolygon, owner, address, `["ethereum","polygon"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 10, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0c"), owner, address, []int64{137}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
+				walletScanEntityWithChains(ethOnly, owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 20, 0, 0, time.UTC)),
+				walletScanEntityWithChains(ethAndPolygon, owner, address, []int64{1, 137}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 10, 0, 0, time.UTC)),
+				unobservedOnly,
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{
-			{Name: "ethereum", ChainID: 1},
-			{Name: "polygon", ChainID: 137},
-		},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -449,9 +437,7 @@ func TestDiscoveryV1WalletScans_detailOwnerIsolation(t *testing.T) {
 			ownerA: {walletScanEntity(scanID, ownerA, "0x0802b015613ef6701192811e595e085a9c560caf")},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", ownerB)
@@ -479,9 +465,7 @@ func TestDiscoveryV1WalletScans_detailStableFieldsForOwner(t *testing.T) {
 			owner: {walletScanEntity(scanID, owner, "0x0802b015613ef6701192811e595e085a9c560caf")},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -529,14 +513,12 @@ func TestDiscoveryV1WalletScans_twoExecutionsSameAddress_listContainsBoth(t *tes
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(scanB, owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 11, 0, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(scanA, owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC)),
+				walletScanEntityWithChains(scanB, owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 11, 0, 0, 0, time.UTC)),
+				walletScanEntityWithChains(scanA, owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC)),
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -601,9 +583,7 @@ func TestDiscoveryV1WalletScans_historicalScanIDDetailIsStable(t *testing.T) {
 			owner: {entityB, entityA},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -654,14 +634,12 @@ func TestDiscoveryV1WalletScans_listItemSynopsisExcludesPostureFields(t *testing
 	repo := &memoryWalletScanRepo{
 		byOwner: map[uuid.UUID][]*domain.ScanResultEntity{
 			owner: {
-				walletScanEntityWithNetworks(scanID, owner, address, `["ethereum"]`, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC)),
-				walletScanEntityWithNetworks(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0e"), owner, address, `[]`, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
+				walletScanEntityWithChains(scanID, owner, address, []int64{1}, scan.StateSUCCESS, time.Date(2026, 5, 11, 10, 0, 0, 0, time.UTC)),
+				walletScanEntityWithChains(uuid.MustParse("705c9704-9428-45e0-882d-fae4cb9d2a0e"), owner, address, nil, scan.StateRUNNING, time.Date(2026, 5, 11, 10, 30, 0, 0, time.UTC)),
 			},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)
@@ -736,9 +714,7 @@ func TestDiscoveryV1WalletScans_detailOmitsResultUntilTerminal(t *testing.T) {
 			repo := &memoryWalletScanRepo{
 				byOwner: map[uuid.UUID][]*domain.ScanResultEntity{owner: {ent}},
 			}
-			h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-				Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-			})
+			h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 			app := fiber.New(fiber.Config{})
 			app.Use(func(c fiber.Ctx) error {
 				c.Locals("user_id", owner)
@@ -781,9 +757,7 @@ func TestDiscoveryV1WalletScans_detailIncludesResultAtTerminal(t *testing.T) {
 			owner: {walletScanEntity(scanID, owner, address)},
 		},
 	}
-	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo, &config.ChainConfig{
-		Blockchains: []config.Blockchain{{Name: "ethereum", ChainID: 1}},
-	})
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
 	app := fiber.New(fiber.Config{})
 	app.Use(func(c fiber.Ctx) error {
 		c.Locals("user_id", owner)

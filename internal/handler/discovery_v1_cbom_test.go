@@ -34,7 +34,7 @@ func TestGetDiscoveryV1WalletScanCBOM_Success200(t *testing.T) {
 		UpdatedAt:   time.Now().UTC(),
 	}
 	h := &DiscoveryHandler{
-		scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{scanID: ent}}, nil),
+		scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{scanID: ent}}),
 	}
 	app := fiber.New()
 	app.Get("/wallets/scans/:scan_id/cbom", func(c fiber.Ctx) error {
@@ -86,7 +86,7 @@ func TestGetDiscoveryV1WalletScanCBOM_NonSuccess404(t *testing.T) {
 				AccountType: addressv1.AccountTypeEOA, Algorithm: domain.AlgorithmECDSAsecp256k1, NISTLevel: 1,
 			}
 			h := &DiscoveryHandler{
-				scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{scanID: ent}}, nil),
+				scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{scanID: ent}}),
 			}
 			app := fiber.New()
 			app.Get("/wallets/scans/:scan_id/cbom", func(c fiber.Ctx) error {
@@ -114,7 +114,7 @@ func TestGetDiscoveryV1WalletScanCBOM_NotFound404(t *testing.T) {
 	t.Parallel()
 	userID := uuid.MustParse("11111111-1111-1111-1111-111111111111")
 	scanID := uuid.New()
-	h := &DiscoveryHandler{scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{}}, nil)}
+	h := &DiscoveryHandler{scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{}})}
 	app := fiber.New()
 	app.Get("/wallets/scans/:scan_id/cbom", func(c fiber.Ctx) error {
 		c.Locals("user_id", userID)
@@ -139,7 +139,7 @@ func TestGetDiscoveryV1WalletScanCBOM_Pending404(t *testing.T) {
 		ScanID: scanID, UserID: userID, Family: "wallet", Address: "0xabc",
 	})
 	h := &DiscoveryHandler{
-		scanRead:    NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{}}, nil),
+		scanRead:    NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{}}),
 		scanPending: pending,
 	}
 	app := fiber.New()
@@ -167,7 +167,7 @@ func TestGetDiscoveryV1WalletScanCBOM_NotEOA404(t *testing.T) {
 			scanID := uuid.New()
 			ent := &domain.ScanResultEntity{ID: scanID, UserID: userID, Address: "0xabc", Status: scan.StateSUCCESS, AccountType: at}
 			h := &DiscoveryHandler{
-				scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{scanID: ent}}, nil),
+				scanRead: NewRepoScanReadStub(&scanResultRepoStub{byID: map[uuid.UUID]*domain.ScanResultEntity{scanID: ent}}),
 			}
 			app := fiber.New()
 			app.Get("/wallets/scans/:scan_id/cbom", func(c fiber.Ctx) error {

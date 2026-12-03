@@ -3,13 +3,12 @@ package handler
 import (
 	"time"
 
-	"cafe-discovery/internal/config"
 	"cafe-discovery/internal/domain"
 
 	"github.com/gofiber/fiber/v3"
 )
 
-func walletScanResultV1(e *domain.ScanResultEntity, cfg *config.ChainConfig) fiber.Map {
+func walletScanResultV1(e *domain.ScanResultEntity) fiber.Map {
 	accountType, _, _, walletType := domain.NormalizeWalletAccountKind(e.Type, e.IsEOA, e.IsERC4337)
 	dto := e.ToScanResult()
 	networks := parseNetworksFromEntity(e.Networks)
@@ -22,7 +21,7 @@ func walletScanResultV1(e *domain.ScanResultEntity, cfg *config.ChainConfig) fib
 	}
 	return fiber.Map{
 		"target_address":     e.Address,
-		"chain_ids":          chainIDsForNetworks(e.Networks, cfg),
+		"chain_ids":          e.ObservedChainIDs(),
 		"wallet_type":        walletType,
 		"current_pq_posture": nistLevelToPQPosture(e.NISTLevel),
 		"observations":       []any{},
