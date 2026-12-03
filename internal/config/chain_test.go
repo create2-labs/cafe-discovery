@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -124,21 +125,8 @@ func TestLoadChainConfig_repoConfigYAML(t *testing.T) {
 	if len(cfg.Blockchains) < 1 {
 		t.Fatal("expected blockchains in config.yaml")
 	}
-	if cfg.ChainIDByNetwork()["ethereum-mainnet"] != 1 {
-		t.Fatalf("unexpected mapping: %#v", cfg.ChainIDByNetwork())
-	}
-}
-
-func TestChainConfig_ChainIDByNetwork(t *testing.T) {
-	t.Parallel()
-	c := &ChainConfig{
-		Blockchains: []Blockchain{
-			{Name: "base", ChainID: 8453},
-		},
-	}
-	m := c.ChainIDByNetwork()
-	if m["base"] != 8453 || len(m) != 1 {
-		t.Fatalf("got %#v", m)
+	if !slices.Contains(cfg.ChainIDs(), 1) {
+		t.Fatalf("unexpected chain ids: %#v", cfg.ChainIDs())
 	}
 }
 

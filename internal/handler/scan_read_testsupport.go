@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"cafe-discovery/internal/config"
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/internal/persistence/scanread"
 
@@ -15,7 +14,6 @@ import (
 // RepoScanReadStub adapts ScanResultRepository read methods for handler tests (PERS-D6a-read).
 type RepoScanReadStub struct {
 	repo scanResultReader
-	cfg  *config.ChainConfig
 }
 
 type scanResultReader interface {
@@ -28,8 +26,8 @@ type scanResultReader interface {
 var _ scanread.Store = (*RepoScanReadStub)(nil)
 
 // NewRepoScanReadStub returns a scanread.Store backed by an in-memory or sqlite ScanResultRepository stub.
-func NewRepoScanReadStub(repo scanResultReader, cfg *config.ChainConfig) scanread.Store {
-	return &RepoScanReadStub{repo: repo, cfg: cfg}
+func NewRepoScanReadStub(repo scanResultReader) scanread.Store {
+	return &RepoScanReadStub{repo: repo}
 }
 
 func (s *RepoScanReadStub) ListWalletScans(_ context.Context, userID uuid.UUID, _ string, query url.Values) ([]*domain.ScanResultEntity, int64, int, int, error) {
@@ -53,7 +51,7 @@ func (s *RepoScanReadStub) ListWalletScans(_ context.Context, userID uuid.UUID, 
 					var chainID int64
 					if v, perr := strconv.ParseInt(chainQ, 10, 64); perr == nil {
 						chainID = v
-						if !walletEntityMatchesChainID(ent, chainID, s.cfg) {
+						if !walletEntityMatchesChainID(ent, chainID) {
 							continue
 						}
 					}
@@ -71,7 +69,7 @@ func (s *RepoScanReadStub) ListWalletScans(_ context.Context, userID uuid.UUID, 
 		chainID, _ := strconv.ParseInt(chainQ, 10, 64)
 		filtered := make([]*domain.ScanResultEntity, 0, len(all))
 		for _, ent := range all {
-			if walletEntityMatchesChainID(ent, chainID, s.cfg) {
+			if walletEntityMatchesChainID(ent, chainID) {
 				filtered = append(filtered, ent)
 			}
 		}

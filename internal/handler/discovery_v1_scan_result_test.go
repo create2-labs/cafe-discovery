@@ -2,13 +2,14 @@ package handler
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
-	"cafe-discovery/internal/config"
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/pkg/scan"
 
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/google/uuid"
 )
 
@@ -25,17 +26,15 @@ func TestWalletScanResultV1_UIFields(t *testing.T) {
 		KeyExposed: false,
 		IsEOA:      true,
 		RiskScore:  0.42,
-		Networks:   `["ethereum","8453"]`,
-		Status:     scan.StateSUCCESS,
-		CreatedAt:  created,
-		UpdatedAt:  updated,
-	}
-	body := walletScanResultV1(ent, &config.ChainConfig{
-		Blockchains: []config.Blockchain{
-			{Name: "ethereum", ChainID: 1},
-			{Name: "base", ChainID: 8453},
+		Chains: []addressv1.Chain{
+			{ChainID: 8453, Qualification: addressv1.QualificationEOA},
+			{ChainID: 1, Qualification: addressv1.QualificationEOA},
 		},
-	})
+		Status:    scan.StateSUCCESS,
+		CreatedAt: created,
+		UpdatedAt: updated,
+	}
+	body := walletScanResultV1(ent)
 	if body["algorithm"] != "ECDSA" {
 		t.Fatalf("algorithm = %v", body["algorithm"])
 	}
@@ -49,7 +48,7 @@ func TestWalletScanResultV1_UIFields(t *testing.T) {
 		t.Fatalf("wallet_type = %v", body["wallet_type"])
 	}
 	chainIDs, ok := body["chain_ids"].([]int64)
-	if !ok || len(chainIDs) != 2 {
+	if !ok || !slices.Equal(chainIDs, []int64{1, 8453}) { // CA2.1
 		t.Fatalf("chain_ids = %v", body["chain_ids"])
 	}
 }
@@ -73,7 +72,7 @@ func TestWalletScanResultV1_recoveryFieldsAndScanTime(t *testing.T) {
 		UpdatedAt:         updated,
 		ScannedAt:         &scanned,
 	}
-	body := walletScanResultV1(ent, nil)
+	body := walletScanResultV1(ent)
 	if _, ok := body["first_seen"]; ok {
 		t.Fatalf("first_seen = %v", body["first_seen"])
 	}
@@ -107,7 +106,7 @@ func TestWalletScanResultV1_scanTimeFallsBackToUpdatedAt(t *testing.T) {
 		Status:    scan.StateSUCCESS,
 		UpdatedAt: updated,
 	}
-	body := walletScanResultV1(ent, nil)
+	body := walletScanResultV1(ent)
 	if body["public_key"] != "" || body["transaction_hash"] != "" || body["exposed_network"] != "" {
 		t.Fatalf("empty recovery proof = %#v", body)
 	}
@@ -130,7 +129,7 @@ func TestWalletScanResultV1_typeEOAWithFalseIsEOA_alignsWalletType(t *testing.T)
 		IsEOA:     false,
 		Status:    scan.StateSUCCESS,
 	}
-	body := walletScanResultV1(ent, nil)
+	body := walletScanResultV1(ent)
 	if body["wallet_type"] != "eoa" {
 		t.Fatalf("wallet_type = %v, want eoa", body["wallet_type"])
 	}
@@ -154,7 +153,7 @@ func TestWalletScanResultV1_unknownAndDelegations(t *testing.T) {
 		Delegations: `[{"chain_id":1,"delegated_address":"` + target + `"}]`,
 		Status:      scan.StateSUCCESS,
 	}
-	body := walletScanResultV1(ent, nil)
+	body := walletScanResultV1(ent)
 	if body["wallet_type"] != domain.WalletTypeUnknown {
 		t.Fatalf("wallet_type = %v, want unknown", body["wallet_type"])
 	}
@@ -189,7 +188,7 @@ func TestWalletScanResultV1_emptyInvalidDelegationsAreArray(t *testing.T) {
 			Delegations: rawDelegations,
 			Status:      scan.StateSUCCESS,
 		}
-		raw, err := json.Marshal(walletScanResultV1(ent, nil))
+		raw, err := json.Marshal(walletScanResultV1(ent))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,7 +212,7 @@ func TestWalletScanResultV1_legacyAA(t *testing.T) {
 		Algorithm: domain.AlgorithmECDSAsecp256k1,
 		Status:    scan.StateSUCCESS,
 	}
-	body := walletScanResultV1(ent, nil)
+	body := walletScanResultV1(ent)
 	if body["wallet_type"] != domain.WalletTypeSmartAccount {
 		t.Fatalf("wallet_type = %v, want smart_account", body["wallet_type"])
 	}

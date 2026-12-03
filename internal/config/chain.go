@@ -49,17 +49,6 @@ func (c *ChainConfig) Validate() error {
 	return nil
 }
 
-// ChainIDByNetwork returns name -> chain_id for wallet observation export (deterministic mapping).
-func (c *ChainConfig) ChainIDByNetwork() map[string]int64 {
-	m := make(map[string]int64, len(c.Blockchains))
-	for _, b := range c.Blockchains {
-		if b.ChainID > 0 {
-			m[b.Name] = b.ChainID
-		}
-	}
-	return m
-}
-
 // ChainIDs returns the chain_id of each blockchains[] entry, in configuration order,
 // in a new slice on each call. It neither filters nor sorts: Validate guarantees at
 // least one entry and positive, unique identifiers.

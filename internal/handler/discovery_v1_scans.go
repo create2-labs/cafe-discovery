@@ -3,16 +3,17 @@ package handler
 import (
 	"encoding/json"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"cafe-discovery/internal/address"
-	"cafe-discovery/internal/config"
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/internal/persistence/scanpending"
 	"cafe-discovery/pkg/scan"
 
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -95,7 +96,7 @@ func (h *DiscoveryHandler) ListDiscoveryV1WalletScans(c fiber.Ctx) error {
 
 	items := make([]fiber.Map, 0, len(entities))
 	for _, e := range entities {
-		items = append(items, walletScanListItemV1(e, h.cfgChain))
+		items = append(items, walletScanListItemV1(e))
 	}
 	return c.JSON(fiber.Map{
 		"items":  items,
@@ -152,7 +153,7 @@ func (h *DiscoveryHandler) GetDiscoveryV1WalletScan(c fiber.Ctx) error {
 			return respondScanReadError(c, qerr, "scan detail is temporarily unavailable")
 		}
 		if ent != nil {
-			return c.JSON(walletScanDetailV1(ent, h.cfgChain))
+			return c.JSON(walletScanDetailV1(ent))
 		}
 	}
 
@@ -175,25 +176,10 @@ func (h *DiscoveryHandler) GetDiscoveryV1WalletScan(c fiber.Ctx) error {
 	}))
 }
 
-func walletEntityMatchesChainID(e *domain.ScanResultEntity, want int64, cfg *config.ChainConfig) bool {
-	if e == nil || cfg == nil {
-		return false
-	}
-	nets := parseNetworksFromEntity(e.Networks)
-	if len(nets) == 0 {
-		return false
-	}
-	byName := cfg.ChainIDByNetwork()
-	wantStr := strconv.FormatInt(want, 10)
-	for _, n := range nets {
-		if n == wantStr {
-			return true
-		}
-		if cid, ok := byName[n]; ok && cid == want {
-			return true
-		}
-	}
-	return false
+// walletEntityMatchesChainID reports whether an entry of e.Chains has ChainID == want,
+// whatever its qualification (design §6.10). An unobserved chain does not match.
+func walletEntityMatchesChainID(e *domain.ScanResultEntity, want int64) bool {
+	return slices.ContainsFunc(e.Chains, func(c addressv1.Chain) bool { return c.ChainID == want })
 }
 
 func parseNetworksFromEntity(networksJSON string) []string {
@@ -209,40 +195,13 @@ func parseNetworksFromEntity(networksJSON string) []string {
 
 // walletScanListItemV1 maps a row to ScanListItem (WORKPLAN §5.4.2): lifecycle synopsis only.
 // Crypto posture and business fields belong in GET …/wallets/scans/{scan_id} → result (terminal only).
-func walletScanListItemV1(e *domain.ScanResultEntity, cfg *config.ChainConfig) fiber.Map {
-	chainIDs := chainIDsForNetworks(e.Networks, cfg)
+func walletScanListItemV1(e *domain.ScanResultEntity) fiber.Map {
 	out := fiber.Map{
 		"scan_id":        e.ID.String(),
 		"created_at":     e.CreatedAt.UTC().Format(time.RFC3339Nano),
 		"status":         walletScanLifecycleStatusV1(e.Status),
 		"target_address": e.Address,
-		"chain_ids":      chainIDs,
-	}
-	return out
-}
-
-func chainIDsForNetworks(networksJSON string, cfg *config.ChainConfig) []int64 {
-	names := parseNetworksFromEntity(networksJSON)
-	if len(names) == 0 || cfg == nil {
-		return []int64{}
-	}
-	byName := cfg.ChainIDByNetwork()
-	seen := make(map[int64]struct{})
-	var out []int64
-	for _, n := range names {
-		if id, err := strconv.ParseInt(strings.TrimSpace(n), 10, 64); err == nil && id > 0 {
-			if _, ok := seen[id]; !ok {
-				seen[id] = struct{}{}
-				out = append(out, id)
-			}
-			continue
-		}
-		if cid, ok := byName[n]; ok && cid > 0 {
-			if _, ok := seen[cid]; !ok {
-				seen[cid] = struct{}{}
-				out = append(out, cid)
-			}
-		}
+		"chain_ids":      e.ObservedChainIDs(),
 	}
 	return out
 }
@@ -263,14 +222,14 @@ func walletScanLifecycleStatusV1(dbStatus string) string {
 }
 
 // walletScanDetailV1 maps a row to WalletScanDetail. result is attached only at terminal states.
-func walletScanDetailV1(e *domain.ScanResultEntity, cfg *config.ChainConfig) fiber.Map {
+func walletScanDetailV1(e *domain.ScanResultEntity) fiber.Map {
 	st := walletScanLifecycleStatusV1(e.Status)
 	out := fiber.Map{
 		"scan_id": e.ID.String(),
 		"status":  st,
 	}
 	if scan.IsTerminal(e.Status) {
-		out["result"] = walletScanResultV1(e, cfg)
+		out["result"] = walletScanResultV1(e)
 	}
 	return out
 }
