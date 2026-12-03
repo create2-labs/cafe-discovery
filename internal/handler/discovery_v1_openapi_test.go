@@ -1,0 +1,89 @@
+package handler
+
+import (
+	"os"
+	"reflect"
+	"sort"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+func stringList(t *testing.T, v any) []string {
+	t.Helper()
+	items, ok := v.([]any)
+	if !ok {
+		t.Fatalf("not a list: %#v", v)
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		s, ok := item.(string)
+		if !ok {
+			t.Fatalf("not a string: %#v", item)
+		}
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortedKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func TestWalletScanResultOpenAPI(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../openapi/discovery-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	schemas := yamlMap(t, yamlMap(t, doc, "components"), "schemas")
+	if _, ok := schemas["WalletDelegation"]; ok {
+		t.Fatal("WalletDelegation must be removed")
+	}
+
+	result := yamlMap(t, schemas, "WalletScanResult")
+	wantProps := []string{
+		"account_type", "algorithm", "anomalies", "chain_ids", "chains", "current_pq_posture",
+		"exposed_network", "key_exposed", "nist_level", "observations", "observed_at",
+		"public_key", "public_key_recovery", "related_addresses", "risk_score", "scanned_at",
+		"target_address", "transaction_hash", "unobserved_chain_ids",
+	}
+	props := yamlMap(t, result, "properties")
+	if got := sortedKeys(props); !reflect.DeepEqual(got, wantProps) {
+		t.Fatalf("properties = %v, want %v", got, wantProps)
+	}
+	wantRequired := []string{
+		"anomalies", "chain_ids", "chains", "exposed_network", "public_key",
+		"public_key_recovery", "related_addresses", "transaction_hash", "unobserved_chain_ids",
+	}
+	if got := stringList(t, result["required"]); !reflect.DeepEqual(got, wantRequired) {
+		t.Fatalf("required = %v, want %v", got, wantRequired)
+	}
+	accountType := yamlMap(t, props, "account_type")
+	if got := stringList(t, accountType["enum"]); !reflect.DeepEqual(got, []string{"blank", "contract", "eoa"}) {
+		t.Fatalf("account_type enum = %v", got)
+	}
+
+	chain := yamlMap(t, schemas, "AddressQualificationChain")
+	chainProps := yamlMap(t, chain, "properties")
+	if got := sortedKeys(chainProps); !reflect.DeepEqual(got, []string{"chain_id", "key_exposed", "nonce", "qualification"}) {
+		t.Fatalf("chain properties = %v", got)
+	}
+	if got := stringList(t, chain["required"]); !reflect.DeepEqual(got, []string{"chain_id", "qualification"}) {
+		t.Fatalf("chain required = %v", got)
+	}
+	qualification := yamlMap(t, chainProps, "qualification")
+	if got := stringList(t, qualification["enum"]); !reflect.DeepEqual(got, []string{"blank", "contract", "eoa", "not_deployed"}) {
+		t.Fatalf("qualification enum = %v", got)
+	}
+}
