@@ -6,23 +6,24 @@ import (
 	"cafe-discovery/internal/domain"
 )
 
-// Wallet builds the wallet CBOM JSON envelope from a scan result DTO (W6, on-demand).
-// address is the display key (typically canonical lowercase); when empty, sr.Address is used.
-func Wallet(sr *domain.ScanResult, address string) map[string]any {
-	if sr == nil {
+// Wallet builds the wallet CBOM JSON envelope from a scan result entity (W6, on-demand).
+// address is the display key (typically canonical lowercase); when empty, e.Address is used.
+// The caller serves an eoa only; Wallet does not read e.AccountType.
+func Wallet(e *domain.ScanResultEntity, address string) map[string]any {
+	if e == nil {
 		return nil
 	}
 	if address == "" {
-		address = sr.Address
+		address = e.Address
 	}
 
-	qv := quantumVulnerable(sr.Algorithm, sr.NISTLevel)
+	qv := quantumVulnerable(e.Algorithm, e.NISTLevel)
 	component := map[string]any{
 		"type":               "cryptographic-primitive",
-		"name":               sr.Algorithm,
-		"nist_level":         sr.NISTLevel,
+		"name":               e.Algorithm,
+		"nist_level":         e.NISTLevel,
 		"quantum_vulnerable": qv,
-		"key_exposed":        sr.KeyExposed,
+		"key_exposed":        e.KeyExposed,
 		"assetType":          "related-crypto-material",
 		"state":              "active",
 	}
@@ -33,29 +34,31 @@ func Wallet(sr *domain.ScanResult, address string) map[string]any {
 		}}
 	}
 
-	timestamp := sr.ScannedAt.UTC().Format(time.RFC3339)
-	if sr.ScannedAt.IsZero() {
-		timestamp = time.Now().UTC().Format(time.RFC3339)
+	timestamp := time.Now().UTC().Format(time.RFC3339)
+	scannedAt := ""
+	if e.ObservedAt != nil {
+		timestamp = e.ObservedAt.UTC().Format(time.RFC3339)
+		scannedAt = e.ObservedAt.UTC().Format(time.RFC3339Nano)
 	}
 
-	delegations := sr.Delegations
-	if delegations == nil {
-		delegations = []domain.Delegation{}
+	related := e.RelatedAddresses
+	if related == nil {
+		related = []domain.RelatedAddress{}
 	}
 	return map[string]any{
 		"address":             address,
-		"type":                sr.Type,
-		"algorithm":           sr.Algorithm,
-		"nist_level":          sr.NISTLevel,
-		"key_exposed":         sr.KeyExposed,
-		"risk_score":          sr.RiskScore,
-		"public_key":          sr.PublicKey,
-		"transaction_hash":    sr.TransactionHash,
-		"exposed_network":     sr.ExposedNetwork,
-		"public_key_recovery": string(sr.PublicKeyRecovery),
-		"networks":            sr.Networks,
-		"delegations":         delegations,
-		"scanned_at":          sr.ScannedAt,
+		"account_type":        string(e.AccountType),
+		"algorithm":           e.Algorithm,
+		"nist_level":          e.NISTLevel,
+		"key_exposed":         e.KeyExposed,
+		"risk_score":          e.RiskScore,
+		"public_key":          e.PublicKey,
+		"transaction_hash":    e.TransactionHash,
+		"exposed_network":     e.ExposedNetwork,
+		"public_key_recovery": string(e.PublicKeyRecovery),
+		"chain_ids":           e.ObservedChainIDs(),
+		"related_addresses":   related,
+		"scanned_at":          scannedAt,
 		"cbom": map[string]any{
 			"bomFormat":   "CycloneDX",
 			"specVersion": "1.7",
