@@ -29,7 +29,6 @@ func TestGetDiscoveryV1WalletScanCBOM_Success200(t *testing.T) {
 		NISTLevel:   domain.NISTLevel1,
 		Status:      scan.StateSUCCESS,
 		RiskScore:   0.5,
-		Networks:    `["ethereum-mainnet"]`,
 		CreatedAt:   time.Now().UTC(),
 		UpdatedAt:   time.Now().UTC(),
 	}
