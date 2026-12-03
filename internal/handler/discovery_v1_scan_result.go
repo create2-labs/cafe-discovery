@@ -8,37 +8,48 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
+// walletScanResultV1 presents the address qualification and the posture of a
+// wallet scan; the lists are never null.
 func walletScanResultV1(e *domain.ScanResultEntity) fiber.Map {
-	accountType, _, _, walletType := domain.NormalizeWalletAccountKind(e.Type, e.IsEOA, e.IsERC4337)
-	dto := e.ToScanResult()
-	networks := parseNetworksFromEntity(e.Networks)
-	if networks == nil {
-		networks = []string{}
+	scannedAt := e.ObservedAt
+	if scannedAt == nil {
+		scannedAt = &e.UpdatedAt
 	}
-	delegations := dto.Delegations
-	if delegations == nil {
-		delegations = []domain.Delegation{}
-	}
-	return fiber.Map{
-		"target_address":     e.Address,
-		"chain_ids":          e.ObservedChainIDs(),
-		"wallet_type":        walletType,
-		"current_pq_posture": nistLevelToPQPosture(e.NISTLevel),
-		"observations":       []any{},
+	out := fiber.Map{
+		"target_address":       e.Address,
+		"chain_ids":            e.ObservedChainIDs(),
+		"chains":               nonNil(e.Chains),
+		"unobserved_chain_ids": nonNil(e.UnobservedChainIDs),
+		"related_addresses":    nonNil(e.RelatedAddresses),
+		"anomalies":            nonNil(e.Anomalies),
+		"current_pq_posture":   nistLevelToPQPosture(e.NISTLevel),
+		"observations":         []any{},
 		// UI parity (legacy address-keyed hydration; PR13a)
 		"algorithm":           string(e.Algorithm),
 		"nist_level":          int(e.NISTLevel),
 		"risk_score":          e.RiskScore,
 		"key_exposed":         e.KeyExposed,
-		"type":                string(accountType),
-		"networks":            networks,
-		"delegations":         delegations,
-		"public_key":          dto.PublicKey,
-		"transaction_hash":    dto.TransactionHash,
-		"exposed_network":     dto.ExposedNetwork,
-		"public_key_recovery": string(dto.PublicKeyRecovery),
-		"scanned_at":          formatTimeRFC3339Nano(&dto.ScannedAt),
+		"public_key":          e.PublicKey,
+		"transaction_hash":    e.TransactionHash,
+		"exposed_network":     e.ExposedNetwork,
+		"public_key_recovery": string(e.PublicKeyRecovery),
+		"scanned_at":          formatTimeRFC3339Nano(scannedAt),
 	}
+	if e.AccountType != "" {
+		out["account_type"] = string(e.AccountType)
+	}
+	if observedAt := formatTimeRFC3339Nano(e.ObservedAt); observedAt != "" {
+		out["observed_at"] = observedAt
+	}
+	return out
+}
+
+// nonNil returns s, or an empty slice when s is nil, so that it encodes as [].
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 func tlsScanResultBodyV1(ent *domain.TLSScanResultEntity) fiber.Map {

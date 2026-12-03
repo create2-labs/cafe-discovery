@@ -82,16 +82,16 @@ func (m *memoryWalletScanRepo) DeleteOwnedWalletScan(uuid.UUID, uuid.UUID) (bool
 func walletScanEntity(id, owner uuid.UUID, address string) *domain.ScanResultEntity {
 	now := time.Date(2026, 5, 11, 10, 27, 10, 0, time.UTC)
 	return &domain.ScanResultEntity{
-		ID:        id,
-		UserID:    owner,
-		Address:   address,
-		Type:      domain.AccountTypeEOA,
-		Algorithm: "ECDSA",
-		NISTLevel: 2,
-		IsEOA:     true,
-		Status:    scan.StateSUCCESS,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          id,
+		UserID:      owner,
+		Address:     address,
+		AccountType: addressv1.AccountTypeEOA,
+		ObservedAt:  &now,
+		Algorithm:   "ECDSA",
+		NISTLevel:   2,
+		Status:      scan.StateSUCCESS,
+		CreatedAt:   now,
+		UpdatedAt:   now,
 	}
 }
 
@@ -496,7 +496,7 @@ func TestDiscoveryV1WalletScans_detailStableFieldsForOwner(t *testing.T) {
 	if !ok {
 		t.Fatal("result is not an object")
 	}
-	for _, key := range []string{"target_address", "chain_ids", "wallet_type", "current_pq_posture"} {
+	for _, key := range []string{"target_address", "chain_ids", "account_type", "current_pq_posture"} {
 		if _, ok := result[key]; !ok {
 			t.Fatalf("WalletScanResult missing %q", key)
 		}
@@ -560,7 +560,7 @@ func TestDiscoveryV1WalletScans_twoExecutionsSameAddress_listContainsBoth(t *tes
 }
 
 // IMM-7: after a second scan on the same address, the older scan_id still returns 200 with an
-// immutable result (target_address, wallet_type, current_pq_posture unchanged).
+// immutable result (target_address, account_type, current_pq_posture unchanged).
 func TestDiscoveryV1WalletScans_historicalScanIDDetailIsStable(t *testing.T) {
 	t.Parallel()
 	owner := uuid.MustParse("dddddddd-dddd-dddd-dddd-dddddddddddd")
@@ -615,7 +615,7 @@ func TestDiscoveryV1WalletScans_historicalScanIDDetailIsStable(t *testing.T) {
 	if !ok {
 		t.Fatal("result is not an object on historical scan detail")
 	}
-	for _, key := range []string{"target_address", "wallet_type", "current_pq_posture"} {
+	for _, key := range []string{"target_address", "account_type", "current_pq_posture"} {
 		if _, ok := result[key]; !ok {
 			t.Fatalf("historical WalletScanResult missing %q", key)
 		}
@@ -672,6 +672,7 @@ func TestDiscoveryV1WalletScans_listItemSynopsisExcludesPostureFields(t *testing
 	}
 	forbidden := []string{
 		"result", "wallet_type", "current_pq_posture", "algorithm", "type",
+		"account_type", "chains", "unobserved_chain_ids", "related_addresses", "anomalies", "observed_at",
 		"nist_level", "risk_score", "key_exposed", "observations", "networks",
 		"delegations", "first_seen", "last_seen", "scanned_at",
 		"public_key", "transaction_hash", "exposed_network", "public_key_recovery",
@@ -787,7 +788,8 @@ func TestDiscoveryV1WalletScans_detailIncludesResultAtTerminal(t *testing.T) {
 		t.Fatal("terminal detail must include result object")
 	}
 	for _, key := range []string{
-		"wallet_type", "current_pq_posture", "target_address", "chain_ids",
+		"account_type", "observed_at", "chains", "unobserved_chain_ids", "related_addresses", "anomalies",
+		"current_pq_posture", "target_address", "chain_ids",
 		"public_key", "transaction_hash", "exposed_network", "public_key_recovery", "scanned_at",
 	} {
 		if _, ok := result[key]; !ok {

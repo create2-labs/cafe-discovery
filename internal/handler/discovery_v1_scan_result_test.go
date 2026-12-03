@@ -2,7 +2,6 @@ package handler
 
 import (
 	"encoding/json"
-	"slices"
 	"testing"
 	"time"
 
@@ -13,56 +12,243 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestWalletScanResultV1_UIFields(t *testing.T) {
+// resultDoc encodes the result as the API does and decodes it generically.
+func resultDoc(t *testing.T, body map[string]any) map[string]any {
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+func assertNoRemovedKeys(t *testing.T, doc map[string]any) {
+	t.Helper()
+	for _, k := range []string{"wallet_type", "type", "networks", "delegations"} {
+		if _, ok := doc[k]; ok {
+			t.Fatalf("removed key %q is still served", k)
+		}
+	}
+}
+
+func jsonList(t *testing.T, doc map[string]any, key string) []any {
+	t.Helper()
+	l, ok := doc[key].([]any)
+	if !ok {
+		t.Fatalf("%s = %#v, want a JSON array", key, doc[key])
+	}
+	return l
+}
+
+func TestWalletScanResultV1_EOA(t *testing.T) {
 	t.Parallel()
-	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	updated := created.Add(2 * time.Hour)
+	observed := time.Date(2026, 10, 5, 8, 47, 0, 123, time.UTC)
+	nonce, exposed := uint64(5), false
+	designator := "0x1111111111111111111111111111111111111111"
 	ent := &domain.ScanResultEntity{
-		ID:         uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
-		Address:    "0xAbCdEf0123456789abcdef0123456789AbCdEf01",
-		Type:       domain.AccountTypeEOA,
-		Algorithm:  "ECDSA",
-		NISTLevel:  2,
-		KeyExposed: false,
-		IsEOA:      true,
-		RiskScore:  0.42,
+		ID:          uuid.MustParse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
+		Address:     "0xAbCdEf0123456789abcdef0123456789AbCdEf01",
+		AccountType: addressv1.AccountTypeEOA,
+		ObservedAt:  &observed,
+		Algorithm:   "ECDSA",
+		NISTLevel:   2,
+		RiskScore:   0.42,
+		KeyExposed:  true,
 		Chains: []addressv1.Chain{
-			{ChainID: 8453, Qualification: addressv1.QualificationEOA},
-			{ChainID: 1, Qualification: addressv1.QualificationEOA},
+			{ChainID: 8453, Qualification: addressv1.QualificationEOA, KeyExposed: ptr(true)}, // CA2.6: no nonce
+			{ChainID: 1, Qualification: addressv1.QualificationEOA, Nonce: &nonce, KeyExposed: &exposed},
+		},
+		UnobservedChainIDs: []int64{10},
+		RelatedAddresses: []domain.RelatedAddress{
+			{ChainID: 8453, Role: addressv1.RelatedRoleDelegationTarget, Address: designator},
 		},
 		Status:    scan.StateSUCCESS,
-		CreatedAt: created,
+		UpdatedAt: observed.Add(time.Hour),
+	}
+	doc := resultDoc(t, walletScanResultV1(ent))
+	assertNoRemovedKeys(t, doc)
+	if doc["account_type"] != "eoa" { // CA1.2
+		t.Fatalf("account_type = %v", doc["account_type"])
+	}
+	if doc["observed_at"] != observed.Format(time.RFC3339Nano) { // CA1.5
+		t.Fatalf("observed_at = %v", doc["observed_at"])
+	}
+	if doc["scanned_at"] != doc["observed_at"] {
+		t.Fatalf("scanned_at = %v", doc["scanned_at"])
+	}
+	if doc["algorithm"] != "ECDSA" || doc["nist_level"] != float64(2) || doc["risk_score"] != 0.42 || doc["key_exposed"] != true {
+		t.Fatalf("posture fields = %#v", doc)
+	}
+	if got := jsonList(t, doc, "chain_ids"); len(got) != 2 || got[0] != float64(1) || got[1] != float64(8453) { // CA2.1
+		t.Fatalf("chain_ids = %v", got)
+	}
+	chains := jsonList(t, doc, "chains")
+	if len(chains) != 2 {
+		t.Fatalf("chains = %v", chains)
+	}
+	for _, c := range chains {
+		if c.(map[string]any)["qualification"] != "eoa" { // CA1.2, CA2.1
+			t.Fatalf("chain = %v", c)
+		}
+	}
+	d := chains[0].(map[string]any) // CA2.6, CA1.3: designator chain, key exposed, no nonce
+	if d["chain_id"] != float64(8453) || d["key_exposed"] != true {
+		t.Fatalf("designator chain = %v", d)
+	}
+	if _, ok := d["nonce"]; ok {
+		t.Fatalf("designator chain must omit nonce: %v", d)
+	}
+	if n := chains[1].(map[string]any); n["nonce"] != float64(5) || n["key_exposed"] != false {
+		t.Fatalf("plain chain = %v", n)
+	}
+	rel := jsonList(t, doc, "related_addresses") // CA1.3
+	if len(rel) != 1 {
+		t.Fatalf("related_addresses = %v", rel)
+	}
+	if r := rel[0].(map[string]any); r["chain_id"] != float64(8453) || r["role"] != "delegation_target" || r["address"] != designator {
+		t.Fatalf("related address = %v", r)
+	}
+	if u := jsonList(t, doc, "unobserved_chain_ids"); len(u) != 1 || u[0] != float64(10) {
+		t.Fatalf("unobserved_chain_ids = %v", u)
+	}
+	if len(jsonList(t, doc, "anomalies")) != 0 {
+		t.Fatalf("anomalies = %v", doc["anomalies"])
+	}
+}
+
+func TestWalletScanResultV1_Contract(t *testing.T) {
+	t.Parallel()
+	observed := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
+	nonce := uint64(0)
+	target := "0x2222222222222222222222222222222222222222"
+	ent := &domain.ScanResultEntity{
+		Address:     "0x3333333333333333333333333333333333333333",
+		AccountType: addressv1.AccountTypeContract,
+		ObservedAt:  &observed,
+		Chains: []addressv1.Chain{
+			{ChainID: 1, Qualification: addressv1.QualificationContract},
+			{ChainID: 10, Qualification: addressv1.QualificationNotDeployed, Nonce: &nonce},
+		},
+		Anomalies: []addressv1.Anomaly{addressv1.AnomalyContractWithEOAActivity},
+		RelatedAddresses: []domain.RelatedAddress{
+			{ChainID: 10, Role: addressv1.RelatedRoleDelegationTarget, Address: target},
+		},
+		Status: scan.StateSUCCESS,
+	}
+	doc := resultDoc(t, walletScanResultV1(ent))
+	assertNoRemovedKeys(t, doc)
+	if doc["account_type"] != "contract" {
+		t.Fatalf("account_type = %v", doc["account_type"])
+	}
+	chains := jsonList(t, doc, "chains")
+	if len(chains) != 2 || chains[0].(map[string]any)["qualification"] != "contract" || chains[1].(map[string]any)["qualification"] != "not_deployed" { // CA1.1
+		t.Fatalf("chains = %v", chains)
+	}
+	if _, ok := chains[0].(map[string]any)["nonce"]; ok {
+		t.Fatalf("contract chain must omit nonce: %v", chains[0])
+	}
+	if a := jsonList(t, doc, "anomalies"); len(a) != 1 || a[0] != "contract_with_eoa_activity" { // CA1.7
+		t.Fatalf("anomalies = %v", a)
+	}
+	rel := jsonList(t, doc, "related_addresses")
+	if len(rel) != 1 || rel[0].(map[string]any)["role"] != "delegation_target" || rel[0].(map[string]any)["address"] != target {
+		t.Fatalf("related_addresses = %v", rel)
+	}
+}
+
+func TestWalletScanResultV1_Blank(t *testing.T) {
+	t.Parallel()
+	observed := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
+	nonce := uint64(0)
+	ent := &domain.ScanResultEntity{
+		Address:     "0x4444444444444444444444444444444444444444",
+		AccountType: addressv1.AccountTypeBlank,
+		ObservedAt:  &observed,
+		Chains:      []addressv1.Chain{{ChainID: 1, Qualification: addressv1.QualificationBlank, Nonce: &nonce}},
+		Status:      scan.StateSUCCESS,
+	}
+	doc := resultDoc(t, walletScanResultV1(ent))
+	assertNoRemovedKeys(t, doc)
+	if doc["account_type"] != "blank" {
+		t.Fatalf("account_type = %v", doc["account_type"])
+	}
+	c := jsonList(t, doc, "chains")[0].(map[string]any) // CA1.4
+	if c["qualification"] != "blank" || c["nonce"] != float64(0) {
+		t.Fatalf("chain = %v", c)
+	}
+	if _, ok := c["key_exposed"]; ok {
+		t.Fatalf("blank chain must omit key_exposed: %v", c)
+	}
+	if doc["algorithm"] != "" || doc["key_exposed"] != false || doc["current_pq_posture"] != "unknown" {
+		t.Fatalf("posture fields = %#v", doc)
+	}
+}
+
+func TestWalletScanResultV1_UnobservedChainCarriesNoQualification(t *testing.T) {
+	t.Parallel()
+	observed := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
+	nonce, exposed := uint64(1), true
+	ent := &domain.ScanResultEntity{
+		Address:            "0x5555555555555555555555555555555555555555",
+		AccountType:        addressv1.AccountTypeEOA,
+		ObservedAt:         &observed,
+		Chains:             []addressv1.Chain{{ChainID: 1, Qualification: addressv1.QualificationEOA, Nonce: &nonce, KeyExposed: &exposed}},
+		UnobservedChainIDs: []int64{10},
+		Status:             scan.StateSUCCESS,
+	}
+	doc := resultDoc(t, walletScanResultV1(ent))
+	if u := jsonList(t, doc, "unobserved_chain_ids"); len(u) != 1 || u[0] != float64(10) { // CA2.2
+		t.Fatalf("unobserved_chain_ids = %v", u)
+	}
+	if ids := jsonList(t, doc, "chain_ids"); len(ids) != 1 || ids[0] != float64(1) {
+		t.Fatalf("chain_ids = %v", ids)
+	}
+	for _, c := range jsonList(t, doc, "chains") {
+		if c.(map[string]any)["chain_id"] == float64(10) {
+			t.Fatalf("unobserved chain presented in chains: %v", c)
+		}
+	}
+}
+
+func TestWalletScanResultV1_FailedScan(t *testing.T) {
+	t.Parallel()
+	updated := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	ent := &domain.ScanResultEntity{
+		Address:   "0x6666666666666666666666666666666666666666",
+		Status:    scan.StateFAILED,
 		UpdatedAt: updated,
 	}
-	body := walletScanResultV1(ent)
-	if body["algorithm"] != "ECDSA" {
-		t.Fatalf("algorithm = %v", body["algorithm"])
+	doc := resultDoc(t, walletScanResultV1(ent))
+	assertNoRemovedKeys(t, doc)
+	for _, k := range []string{"account_type", "observed_at"} {
+		if _, ok := doc[k]; ok {
+			t.Fatalf("failed scan must omit %q", k)
+		}
 	}
-	if body["nist_level"] != 2 {
-		t.Fatalf("nist_level = %v", body["nist_level"])
+	for _, k := range []string{"chain_ids", "chains", "unobserved_chain_ids", "related_addresses", "anomalies"} {
+		if l := jsonList(t, doc, k); len(l) != 0 {
+			t.Fatalf("%s = %v, want []", k, l)
+		}
 	}
-	if body["risk_score"] != 0.42 {
-		t.Fatalf("risk_score = %v", body["risk_score"])
-	}
-	if body["wallet_type"] != "eoa" {
-		t.Fatalf("wallet_type = %v", body["wallet_type"])
-	}
-	chainIDs, ok := body["chain_ids"].([]int64)
-	if !ok || !slices.Equal(chainIDs, []int64{1, 8453}) { // CA2.1
-		t.Fatalf("chain_ids = %v", body["chain_ids"])
+	if doc["scanned_at"] != updated.Format(time.RFC3339Nano) {
+		t.Fatalf("scanned_at = %v", doc["scanned_at"])
 	}
 }
 
 func TestWalletScanResultV1_recoveryFieldsAndScanTime(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2026, 10, 5, 8, 0, 0, 0, time.UTC)
-	updated := created.Add(time.Minute)
-	scanned := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
+	updated := created.Add(time.Hour)
+	observed := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
 	ent := &domain.ScanResultEntity{
 		Address:           "0x742d35cc6634c0532925a3b844bc454e4438f44e",
-		Type:              domain.AccountTypeEOA,
+		AccountType:       addressv1.AccountTypeEOA,
+		ObservedAt:        &observed,
 		Algorithm:         domain.AlgorithmECDSAsecp256k1,
-		IsEOA:             true,
 		Status:            scan.StateSUCCESS,
 		PublicKey:         "0x04abcd",
 		TransactionHash:   "0xhash",
@@ -70,7 +256,6 @@ func TestWalletScanResultV1_recoveryFieldsAndScanTime(t *testing.T) {
 		PublicKeyRecovery: domain.PublicKeyRecoveryRecovered,
 		CreatedAt:         created,
 		UpdatedAt:         updated,
-		ScannedAt:         &scanned,
 	}
 	body := walletScanResultV1(ent)
 	if _, ok := body["first_seen"]; ok {
@@ -91,8 +276,10 @@ func TestWalletScanResultV1_recoveryFieldsAndScanTime(t *testing.T) {
 	if body["public_key_recovery"] != string(domain.PublicKeyRecoveryRecovered) {
 		t.Fatalf("public_key_recovery = %v", body["public_key_recovery"])
 	}
-	if body["scanned_at"] != scanned.Format(time.RFC3339Nano) {
-		t.Fatalf("scanned_at = %v", body["scanned_at"])
+	// CA1.5: the scan time is the observation time, not the last update.
+	want := observed.Format(time.RFC3339Nano)
+	if body["observed_at"] != want || body["scanned_at"] != want {
+		t.Fatalf("observed_at = %v, scanned_at = %v, want %s", body["observed_at"], body["scanned_at"], want)
 	}
 }
 
@@ -101,7 +288,6 @@ func TestWalletScanResultV1_scanTimeFallsBackToUpdatedAt(t *testing.T) {
 	updated := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
 	ent := &domain.ScanResultEntity{
 		Address:   "0x742d35cc6634c0532925a3b844bc454e4438f44e",
-		Type:      domain.AccountTypeEOA,
 		Algorithm: domain.AlgorithmECDSAsecp256k1,
 		Status:    scan.StateSUCCESS,
 		UpdatedAt: updated,
@@ -113,113 +299,15 @@ func TestWalletScanResultV1_scanTimeFallsBackToUpdatedAt(t *testing.T) {
 	if body["public_key_recovery"] != "" {
 		t.Fatalf("public_key_recovery = %v", body["public_key_recovery"])
 	}
+	if _, ok := body["observed_at"]; ok {
+		t.Fatalf("observed_at = %v, want absent", body["observed_at"])
+	}
 	if body["scanned_at"] != updated.Format(time.RFC3339Nano) {
 		t.Fatalf("scanned_at = %v", body["scanned_at"])
 	}
 }
 
-func TestWalletScanResultV1_typeEOAWithFalseIsEOA_alignsWalletType(t *testing.T) {
-	t.Parallel()
-	ent := &domain.ScanResultEntity{
-		ID:        uuid.MustParse("cccccccc-cccc-cccc-cccc-cccccccccccc"),
-		Address:   "0x742d35cc6634c0532925a3b844bc454e4438f44e",
-		Type:      domain.AccountTypeEOA,
-		Algorithm: domain.AlgorithmECDSAsecp256k1,
-		NISTLevel: domain.NISTLevel1,
-		IsEOA:     false,
-		Status:    scan.StateSUCCESS,
-	}
-	body := walletScanResultV1(ent)
-	if body["wallet_type"] != "eoa" {
-		t.Fatalf("wallet_type = %v, want eoa", body["wallet_type"])
-	}
-	if body["type"] != "EOA" {
-		t.Fatalf("type = %v, want EOA", body["type"])
-	}
-}
-
-func TestWalletScanResultV1_unknownAndDelegations(t *testing.T) {
-	t.Parallel()
-	target := "0x1111111111111111111111111111111111111111"
-	ent := &domain.ScanResultEntity{
-		ID:          uuid.MustParse("dddddddd-dddd-dddd-dddd-dddddddddddd"),
-		Address:     "0x2222222222222222222222222222222222222222",
-		Type:        domain.AccountTypeUnknown,
-		Algorithm:   "",
-		NISTLevel:   0,
-		IsEOA:       false,
-		RiskScore:   0,
-		Networks:    "[]",
-		Delegations: `[{"chain_id":1,"delegated_address":"` + target + `"}]`,
-		Status:      scan.StateSUCCESS,
-	}
-	body := walletScanResultV1(ent)
-	if body["wallet_type"] != domain.WalletTypeUnknown {
-		t.Fatalf("wallet_type = %v, want unknown", body["wallet_type"])
-	}
-	if body["type"] != string(domain.AccountTypeUnknown) {
-		t.Fatalf("type = %v, want unknown", body["type"])
-	}
-	raw, err := json.Marshal(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	delegations, ok := doc["delegations"].([]any)
-	if !ok || len(delegations) != 1 {
-		t.Fatalf("delegations = %#v", doc["delegations"])
-	}
-	row := delegations[0].(map[string]any)
-	if row["chain_id"] != float64(1) || row["delegated_address"] != target {
-		t.Fatalf("delegation = %#v", row)
-	}
-}
-
-func TestWalletScanResultV1_emptyInvalidDelegationsAreArray(t *testing.T) {
-	t.Parallel()
-	for _, rawDelegations := range []string{"", "null", "[]", "not-json", "   "} {
-		ent := &domain.ScanResultEntity{
-			Type:        domain.AccountTypeEOA,
-			IsEOA:       true,
-			Algorithm:   domain.AlgorithmECDSAsecp256k1,
-			Delegations: rawDelegations,
-			Status:      scan.StateSUCCESS,
-		}
-		raw, err := json.Marshal(walletScanResultV1(ent))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			t.Fatal(err)
-		}
-		delegations, ok := doc["delegations"].([]any)
-		if !ok || len(delegations) != 0 {
-			t.Fatalf("delegations for %q = %#v", rawDelegations, doc["delegations"])
-		}
-	}
-}
-
-func TestWalletScanResultV1_legacyAA(t *testing.T) {
-	t.Parallel()
-	ent := &domain.ScanResultEntity{
-		Type:      domain.AccountTypeAA,
-		IsEOA:     false,
-		IsERC4337: true,
-		Algorithm: domain.AlgorithmECDSAsecp256k1,
-		Status:    scan.StateSUCCESS,
-	}
-	body := walletScanResultV1(ent)
-	if body["wallet_type"] != domain.WalletTypeSmartAccount {
-		t.Fatalf("wallet_type = %v, want smart_account", body["wallet_type"])
-	}
-	if body["type"] != string(domain.AccountTypeAA) {
-		t.Fatalf("type = %v, want AA", body["type"])
-	}
-}
+func ptr[T any](v T) *T { return &v }
 
 func TestTlsScanResultBodyV1_UIFields(t *testing.T) {
 	t.Parallel()
