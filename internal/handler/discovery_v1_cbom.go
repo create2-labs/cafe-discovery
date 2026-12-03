@@ -8,6 +8,7 @@ import (
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/pkg/scan"
 
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
@@ -35,6 +36,10 @@ func (h *DiscoveryHandler) GetDiscoveryV1WalletScanCBOM(c fiber.Ctx) error {
 			if !scan.IsSuccess(ent.Status) {
 				return scanCBOMNotFound(c)
 			}
+			// A contract or blank carries no assessed key, so it has no CBOM.
+			if ent.AccountType != addressv1.AccountTypeEOA {
+				return scanCBOMNotFound(c)
+			}
 			return c.JSON(h.walletCBOMFromEntity(ent))
 		}
 	}
@@ -53,12 +58,11 @@ func (h *DiscoveryHandler) GetDiscoveryV1WalletScanCBOM(c fiber.Ctx) error {
 }
 
 func (h *DiscoveryHandler) walletCBOMFromEntity(ent *domain.ScanResultEntity) fiber.Map {
-	sr := ent.ToScanResult()
-	normalizedAddr := sr.Address
-	if normalized, nerr := address.ValidateAndNormalizeAddress(sr.Address); nerr == nil {
+	normalizedAddr := ent.Address
+	if normalized, nerr := address.ValidateAndNormalizeAddress(ent.Address); nerr == nil {
 		normalizedAddr = normalized
 	}
-	return cbom.Wallet(sr, normalizedAddr)
+	return cbom.Wallet(ent, normalizedAddr)
 }
 
 func scanCBOMNotFound(c fiber.Ctx) error {

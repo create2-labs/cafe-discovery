@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -114,4 +115,15 @@ func parseDelegations(s string) []Delegation {
 		return []Delegation{}
 	}
 	return arr
+}
+
+// ObservedChainIDs returns the chain_id of every entry of Chains, unique and
+// ascending, in a new non-nil slice. It is the set published by wallet.observed.
+func (s *ScanResultEntity) ObservedChainIDs() []int64 {
+	ids := make([]int64, 0, len(s.Chains))
+	for _, c := range s.Chains {
+		ids = append(ids, c.ChainID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
