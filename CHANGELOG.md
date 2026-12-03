@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0](https://github.com/create2-labs/cafe-discovery/compare/v2.2.1...v3.0.0) (2026-12-03)
+
+
+### ⚠ BREAKING CHANGES
+
+* **scan:** read the address qualification from persistence ([#159](https://github.com/create2-labs/cafe-discovery/issues/159))
+
+### 🚀 Features
+
+* **api:** expose the address qualification in the wallet scan result ([#165](https://github.com/create2-labs/cafe-discovery/issues/165)) ([2ee99af](https://github.com/create2-labs/cafe-discovery/commit/2ee99af82d1bb658ff29f5dca94c9b942bf8ff47))
+* **api:** take the scan chain_ids from the observed chains ([#162](https://github.com/create2-labs/cafe-discovery/issues/162)) ([da8b43a](https://github.com/create2-labs/cafe-discovery/commit/da8b43a9ac716121c682c9d51c118366709bf78e))
+* **scan:** read the address qualification from persistence ([#159](https://github.com/create2-labs/cafe-discovery/issues/159)) ([3937e54](https://github.com/create2-labs/cafe-discovery/commit/3937e54fd95eac570a675d710bb6bbb5ac7bcd5a))
+
+
+### 🐞 Bug Fixes
+
+* **scan:** map only eoa to wallet observations and CBOM ([#161](https://github.com/create2-labs/cafe-discovery/issues/161)) ([fe967dc](https://github.com/create2-labs/cafe-discovery/commit/fe967dc2c9a3bd95e3b01cb72fcb902df12ae385))
+
+
+### ✨ Polish
+
+* **scan:** delete the fields replaced by the address qualification ([#166](https://github.com/create2-labs/cafe-discovery/issues/166)) ([f250f43](https://github.com/create2-labs/cafe-discovery/commit/f250f4398f3ac26e719204cd3de97674d441319b))
+
 ## [2.2.1](https://github.com/create2-labs/cafe-discovery/compare/v2.2.0...v2.2.1) (2026-11-25)
 
 
