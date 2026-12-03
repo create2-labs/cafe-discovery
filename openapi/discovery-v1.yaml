@@ -161,7 +161,7 @@ paths:
       description: |
         Paginated **lifecycle synopsis** (`ScanListItem`). **Default sort:** `created_at`
         descending, then `scan_id` descending (deterministic tie-breaker). **`status`** is
-        **lifecycle only**, not crypto posture. Posture fields (`wallet_type`, `current_pq_posture`,
+        **lifecycle only**, not crypto posture. Posture fields (`account_type`, `current_pq_posture`,
         etc.) and full business payload live under **`result`** on
         `GET …/wallets/scans/{scan_id}` **after terminal state only**.
 
@@ -539,7 +539,9 @@ components:
       schema:
         type: integer
         format: int64
-      description: Chain refinement; **only** with `address`.
+      description: |
+        Chain refinement; **only** with `address`. Selects scans with an observed chain of that
+        identifier.
     QueryLatest:
       name: latest
       in: query
@@ -603,10 +605,10 @@ components:
         Wallet scan **lifecycle synopsis** only (WORKPLAN_API.md §5.4.2). Use
         `GET …/wallets/scans/{scan_id}` for crypto posture and business fields.
 
-        **Must not appear on list items:** `result`, `wallet_type`, `current_pq_posture`,
-        `algorithm`, `type`, `nist_level`, `risk_score`, `key_exposed`, `observations`,
-        `networks`, `delegations`, or any other field from `WalletScanResult`. **`status`**
-        is lifecycle metadata, not posture.
+        **Must not appear on list items:** `result`, `account_type`, `current_pq_posture`,
+        `algorithm`, `nist_level`, `risk_score`, `key_exposed`, `observations`, `chains`,
+        `unobserved_chain_ids`, `related_addresses`, `anomalies`, `observed_at`, or any other
+        field from `WalletScanResult`. **`status`** is lifecycle metadata, not posture.
       properties:
         scan_id:
           type: string
@@ -702,86 +704,130 @@ components:
       description: |
         Detail DTO (WORKPLAN_API.md §5.4.4). **`result` is omitted** while `status` is
         `requested` or `started`. **`result` is present and immutable** after a terminal
-        lifecycle state (`completed` or `failed`). Posture fields (`wallet_type`,
+        lifecycle state (`completed` or `failed`). Posture fields (`account_type`,
         `current_pq_posture`, etc.) live **only** under `result`, never on list synopsis items.
-
-    WalletDelegation:
-      type: object
-      required: [chain_id, delegated_address]
-      description: |
-        One EIP-7702 designator observed on a chain. `delegated_address` is the delegation
-        target only; this API does not qualify what that address is.
-      properties:
-        chain_id:
-          type: integer
-          format: int64
-        delegated_address:
-          type: string
-          description: Normalized `0x` delegation target address.
 
     WalletScanResult:
       type: object
-      required: [delegations, public_key, transaction_hash, exposed_network, public_key_recovery]
+      required:
+        - chain_ids
+        - chains
+        - unobserved_chain_ids
+        - related_addresses
+        - anomalies
+        - public_key
+        - transaction_hash
+        - exposed_network
+        - public_key_recovery
       description: |
-        Business result for wallet scan (distinct from TLS). Core shape §5.4.4 plus UI fields
-        formerly exposed only via `GET /discovery/cbom/{address}` (PR13a).
+        Business result for the scan of an address (distinct from TLS). The name `WalletScanResult`
+        and the route `/wallets/scans` are inherited: `wallet` designates, by inheritance, the scan
+        of any address (EOA, contract, or blank), not only a wallet.
+
+        A failed scan presents `chain_ids` and the four lists empty, no `account_type`, and no
+        `observed_at`: it presents no qualification.
       properties:
         target_address:
           type: string
+          description: The scanned address.
         chain_ids:
           type: array
           items:
             type: integer
             format: int64
-        wallet_type:
+          description: Identifiers of the observed chains, unique, ascending. Empty for a failed scan.
+        account_type:
           type: string
-          enum: [eoa, smart_account, contract, unknown]
+          enum: [eoa, contract, blank]
+          description: Qualification of the address. Absent for a failed scan.
         current_pq_posture:
           type: string
           enum: [pq_ready, hybrid, not_pq_ready, unknown]
         observations:
           type: array
           items: {}
+          description: Always empty.
         algorithm:
           type: string
+          description: Empty for a `contract` or a `blank` address.
         nist_level:
           type: integer
+          description: 0 for a `contract` or a `blank` address.
         risk_score:
           type: number
           format: double
         key_exposed:
           type: boolean
-        type:
-          type: string
-          description: Account family label (EOA, AA, Contract, unknown) — distinct from `wallet_type` enum.
-        networks:
+          description: False for a `contract` or a `blank` address.
+        chains:
+          type: array
+          description: The observed chains, in result order.
+          items:
+            $ref: "#/components/schemas/AddressQualificationChain"
+        unobserved_chain_ids:
+          type: array
+          description: The requested chains that were not observed. They carry no qualification.
+          items:
+            type: integer
+            format: int64
+        related_addresses:
+          type: array
+          description: Addresses related to the scanned one. They are never qualified or scanned.
+          items:
+            $ref: "#/components/schemas/RelatedAddress"
+        anomalies:
           type: array
           items:
             type: string
-        delegations:
-          type: array
-          description: EIP-7702 delegation targets. Always present, including when empty.
-          items:
-            $ref: "#/components/schemas/WalletDelegation"
+            enum: [contract_with_eoa_activity]
+        observed_at:
+          type: string
+          format: date-time
+          description: When the qualification was observed. Absent for a failed scan.
         public_key:
           type: string
-          description: Recovered public key. Empty when recovery did not produce one.
+          description: Recovered public key. Empty until the history enrichment is done, and when recovery did not produce one.
         transaction_hash:
           type: string
-          description: Transaction whose signature verified the public key. Empty when none was kept.
+          description: Transaction whose signature verified the public key. Empty until the history enrichment is done, and when none was kept.
         exposed_network:
           type: string
-          description: Chain of the verifying transaction. Empty when none was kept.
+          description: Chain of the verifying transaction. Empty until the history enrichment is done, and when none was kept.
         public_key_recovery:
           type: string
           enum: ["", "not_required", "recovered", "unresolved"]
           description: |
-            ECDSA public-key recovery outcome. Empty until the scan completes; otherwise
-            not_required, recovered, or unresolved.
+            ECDSA public-key recovery outcome. Empty until the history enrichment is done;
+            otherwise not_required, recovered, or unresolved.
         scanned_at:
           type: string
           format: date-time
-          description: When this scan ran.
+          description: |
+            `observed_at` when present, otherwise the time of the last change of the scan.
+
+    AddressQualificationChain:
+      type: object
+      required: [chain_id, qualification]
+      description: Qualification of the scanned address on one observed chain.
+      properties:
+        chain_id:
+          type: integer
+          format: int64
+        qualification:
+          type: string
+          enum: [eoa, contract, not_deployed, blank]
+        nonce:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Account nonce on this chain. Absent only on a `contract` chain, or on a chain with a
+            `delegation_target` whose nonce could not be read.
+        key_exposed:
+          type: boolean
+          description: |
+            Present on every `eoa` chain and absent otherwise. True on a chain with a
+            `delegation_target`, whatever its nonce.
 
     TlsScanDetail:
       type: object
