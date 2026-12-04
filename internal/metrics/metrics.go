@@ -28,6 +28,10 @@ type ScanMetrics struct {
 	// The only label is reason: metadata, invalid, rejected, retryable, transport, or projection.
 	// scan_id, user_id, and address MUST NOT be added.
 	WalletLifecycleTotal *prometheus.CounterVec
+
+	// EnrichmentTransitionsTotal counts enrichment transitions posted by Discovery.
+	// Labels are source (trigger, lifecycle, abandon) and outcome; no identifier label.
+	EnrichmentTransitionsTotal *prometheus.CounterVec
 }
 
 var (
@@ -119,6 +123,13 @@ func Init() *ScanMetrics {
 			},
 			[]string{"reason"},
 		),
+		EnrichmentTransitionsTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "cafe_discovery_enrichment_transitions_total",
+				Help: "Enrichment transitions posted by Discovery, by source and outcome",
+			},
+			[]string{"source", "outcome"},
+		),
 	}
 
 	registerCollectors(
@@ -132,6 +143,7 @@ func Init() *ScanMetrics {
 		defaultMetrics.TLSScanErrorTotal,
 		defaultMetrics.ScanAuthzDecisionsTotal,
 		defaultMetrics.WalletLifecycleTotal,
+		defaultMetrics.EnrichmentTransitionsTotal,
 	)
 
 	initHTTPMetrics()
@@ -145,6 +157,16 @@ func (m *ScanMetrics) RecordWalletLifecycle(reason string) {
 		return
 	}
 	m.WalletLifecycleTotal.WithLabelValues(reason).Inc()
+}
+
+// RecordEnrichmentTransition counts one enrichment transition posted by Discovery.
+// source is trigger, lifecycle, or abandon; outcome is a Persistence outcome, or
+// transport, invalid, metadata, or publish_failed.
+func (m *ScanMetrics) RecordEnrichmentTransition(source, outcome string) {
+	if m == nil || m.EnrichmentTransitionsTotal == nil {
+		return
+	}
+	m.EnrichmentTransitionsTotal.WithLabelValues(source, outcome).Inc()
 }
 
 // RecordScanAuthzDecision records a single scan-authorization decision.
