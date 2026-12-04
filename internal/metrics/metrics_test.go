@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"cafe-discovery/internal/metrics"
@@ -72,5 +73,17 @@ func TestMetricsHandlerAfterUnmatchedRequests(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /metrics status=%d body=%q", resp.StatusCode, string(body))
+	}
+}
+
+func TestRecordEnrichmentTransition(t *testing.T) {
+	m := metrics.Init()
+	m.RecordEnrichmentTransition("trigger", "applied")
+
+	rec := httptest.NewRecorder()
+	metrics.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	want := `cafe_discovery_enrichment_transitions_total{outcome="applied",source="trigger"}`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("metrics lack %s", want)
 	}
 }

@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	enrichmentCodeNonceUnread = "nonce_unread"
-
 	enrichmentTestScanID = "0b0e5c7a-1111-4a2b-8c3d-000000000001"
 	enrichmentTestUserID = "11111111-1111-4111-8111-111111111111"
 	enrichmentTestStream = "ENRICHMENT_LIFECYCLE"

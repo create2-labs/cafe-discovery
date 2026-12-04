@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"cafe-discovery/internal/persistence/scanhttp"
 	"cafe-discovery/pkg/scan"
 
+	enrichmentrequestv1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentrequest/v1"
 	lifecyclev1 "github.com/create2-labs/cafe-contracts/discovery/scanlifecycle/v1"
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
@@ -28,6 +30,10 @@ const (
 	lifeAddr = "0x742d35Cc6634C0532925a3b844Bc454e4438f44e"
 	lifeWhen = "2026-10-20T12:00:00Z"
 	lifeID   = `"transition_id":"SCAN_LIFECYCLE:99"`
+
+	lifeBlankResult    = `{"address":"` + lifeAddr + `","account_type":"blank","observed_at":"` + lifeWhen + `","chains":[{"chain_id":1,"qualification":"blank","nonce":0}],"unobserved_chain_ids":[]}`
+	lifeEOAResultTmpl  = `{"address":"` + lifeAddr + `","account_type":"eoa","observed_at":"` + lifeWhen + `","chains":[{"chain_id":1,"qualification":"eoa","nonce":NONCE,"key_exposed":KEY}],"unobserved_chain_ids":[],"eoa":{"key_exposed":KEY,"algorithm":"ECDSA-secp256k1","nist_level":1,"risk_score":0.5}}`
+	lifeContractResult = `{"address":"` + lifeAddr + `","account_type":"contract","observed_at":"` + lifeWhen + `","chains":[{"chain_id":1,"qualification":"contract"}],"unobserved_chain_ids":[]}`
 )
 
 type lifeReply struct {
@@ -170,7 +176,7 @@ func TestSettleWalletLifecycleHTTP503Twice(t *testing.T) {
 	metrics.Get()
 	before := lifecycleValue(t, walletLifecycleTransport)
 	start := time.Now()
-	SettleWalletLifecycle(t.Context(), client, msg)
+	SettleWalletLifecycle(t.Context(), client, nil, msg)
 	if time.Since(start) < walletLifecycleGap {
 		t.Fatal("second attempt was not delayed by one second")
 	}
@@ -226,9 +232,130 @@ func lifeStarted(kind string) []byte {
 }
 
 func lifeCompleted() []byte {
-	return []byte(`{"scan_id":"` + lifeScan + `","kind":"wallet","user_id":"` + lifeUser + `","completed_at":"` + lifeWhen + `","address":"` + lifeAddr + `","result":{"type":"unknown","address":"` + lifeAddr + `"}}`)
+	return []byte(`{"scan_id":"` + lifeScan + `","kind":"wallet","user_id":"` + lifeUser + `","completed_at":"` + lifeWhen + `","address":"` + lifeAddr + `","result":` + lifeBlankResult + `}`)
 }
 
 func lifeFailed() []byte {
 	return []byte(`{"scan_id":"` + lifeScan + `","kind":"wallet","user_id":"` + lifeUser + `","error":"indexer timeout","completed_at":"` + lifeWhen + `","address":"` + lifeAddr + `"}`)
+}
+
+type historyMsg struct {
+	*lifeMsg
+	events *[]string
+}
+
+func (m historyMsg) Ack() error  { *m.events = append(*m.events, "ack"); return m.lifeMsg.Ack() }
+func (m historyMsg) Term() error { *m.events = append(*m.events, "term"); return m.lifeMsg.Term() }
+func (m historyMsg) NakWithDelay(d time.Duration) error {
+	*m.events = append(*m.events, "nak")
+	return m.lifeMsg.NakWithDelay(d)
+}
+
+func lifeEOACompleted(nonce string) []byte {
+	result := strings.NewReplacer("NONCE", nonce, "KEY", strconv.FormatBool(nonce != "0")).Replace(lifeEOAResultTmpl)
+	return []byte(`{"scan_id":"` + lifeScan + `","kind":"wallet","user_id":"` + lifeUser + `","completed_at":"` + lifeWhen + `","address":"` + lifeAddr + `","result":` + result + `}`)
+}
+
+func lifeResultCompleted(result string) []byte {
+	return []byte(`{"scan_id":"` + lifeScan + `","kind":"wallet","user_id":"` + lifeUser + `","completed_at":"` + lifeWhen + `","address":"` + lifeAddr + `","result":` + result + `}`)
+}
+
+func TestSettleWalletLifecycleHistoryTrigger(t *testing.T) {
+	applied := lifeReply{outcome: "applied", status: "SUCCESS", ready: true}
+	already := lifeReply{outcome: "already_applied", status: "SUCCESS", ready: true}
+	eoa := lifeEOACompleted("3")
+	cases := []struct {
+		name     string
+		payload  []byte
+		wallet   lifeReply
+		enrich   []lifeReply
+		pubErr   error
+		events   []string
+		outcomes []string
+	}{
+		{name: "applied then published", payload: eoa, wallet: applied, enrich: []lifeReply{{outcome: "applied", status: "PENDING"}},
+			events: []string{"wallet", "enrich", "publish", "ack"}, outcomes: []string{"applied"}}, // CA4.1
+		{name: "publication error", payload: eoa, wallet: applied, enrich: []lifeReply{{outcome: "applied", status: "PENDING"}}, pubErr: errors.New("no ack"),
+			events: []string{"wallet", "enrich", "publish", "nak"}, outcomes: []string{"applied", "publish_failed"}},
+		{name: "redelivery republishes", payload: eoa, wallet: already, enrich: []lifeReply{{outcome: "already_applied", status: "PENDING"}},
+			events: []string{"wallet", "enrich", "publish", "ack"}, outcomes: []string{"already_applied"}},
+		{name: "already running", payload: eoa, wallet: already, enrich: []lifeReply{{outcome: "already_applied", status: "RUNNING"}},
+			events: []string{"wallet", "enrich", "ack"}, outcomes: []string{"already_applied"}},
+		{name: "already terminal", payload: eoa, wallet: already, enrich: []lifeReply{{outcome: "already_terminal", status: "DONE"}},
+			events: []string{"wallet", "enrich", "ack"}, outcomes: []string{"already_terminal"}},
+		{name: "rejected", payload: eoa, wallet: applied, enrich: []lifeReply{{outcome: "rejected"}},
+			events: []string{"wallet", "enrich", "term"}, outcomes: []string{"rejected"}},
+		{name: "unavailable twice", payload: eoa, wallet: applied, enrich: []lifeReply{{err: errors.New("503")}, {err: errors.New("503")}},
+			events: []string{"wallet", "enrich", "enrich", "nak"}, outcomes: []string{"transport", "transport"}},
+		{name: "direct done", payload: lifeEOACompleted("0"), wallet: applied, enrich: []lifeReply{{outcome: "applied", status: "DONE"}},
+			events: []string{"wallet", "enrich", "ack"}, outcomes: []string{"applied"}}, // CA4.7
+		{name: "contract", payload: lifeResultCompleted(lifeContractResult), wallet: applied,
+			events: []string{"wallet", "ack"}}, // CA4.6
+		{name: "wallet already terminal", payload: eoa, wallet: lifeReply{outcome: "already_terminal", status: "FAILED"},
+			events: []string{"wallet", "ack"}}, // CA4.6
+		{name: "projection not ready", payload: eoa, wallet: lifeReply{outcome: "applied", status: "SUCCESS"},
+			events: []string{"wallet", "nak"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var events []string
+			var published []string
+			var bodies [][]byte
+			var outcomes []string
+			apply, _ := scriptApply([]lifeReply{tc.wallet})
+			msg := historyMsg{lifeMsg: &lifeMsg{subject: lifecyclev1.SubjectScanCompleted, data: tc.payload, meta: lifeMeta()}, events: &events}
+			walletDeliverySettler{
+				apply: func(ctx context.Context, u, s uuid.UUID, b []byte) (string, string, bool, error) {
+					events = append(events, "wallet")
+					return apply(ctx, u, s, b)
+				},
+				enrich: func(_ context.Context, _, _, _ uuid.UUID, body []byte) (string, string, error) {
+					events = append(events, "enrich")
+					bodies = append(bodies, body)
+					r := tc.enrich[len(bodies)-1]
+					return r.outcome, r.status, r.err
+				},
+				publish: func(subject string, payload any) error {
+					events = append(events, "publish")
+					req, ok := payload.(enrichmentrequestv1.Request)
+					if !ok {
+						if p, isPtr := payload.(*enrichmentrequestv1.Request); isPtr {
+							req, ok = *p, true
+						}
+					}
+					if subject != enrichmentrequestv1.SubjectEnrichmentRequestedHistory || !ok {
+						t.Errorf("publish %s %T", subject, payload)
+					}
+					published = append(published, req.EnrichmentID)
+					return tc.pubErr
+				},
+				wait:   func(context.Context, time.Duration) error { return nil },
+				record: func(string) {},
+				recordEnrichment: func(source, outcome string) {
+					if source != "trigger" {
+						t.Errorf("source = %s", source)
+					}
+					outcomes = append(outcomes, outcome)
+				},
+				log: zerolog.New(io.Discard),
+			}.settle(t.Context(), msg)
+			if !slices.Equal(events, tc.events) {
+				t.Fatalf("events = %v, want %v", events, tc.events)
+			}
+			if !slices.Equal(outcomes, tc.outcomes) {
+				t.Fatalf("outcomes = %v, want %v", outcomes, tc.outcomes)
+			}
+			wantID := EnrichmentID(uuid.MustParse(lifeScan), enrichmentrequestv1.FamilyHistory).String()
+			for _, id := range published {
+				if id != wantID {
+					t.Fatalf("published enrichment_id %s, want %s", id, wantID)
+				}
+			}
+			for _, b := range bodies {
+				if !bytes.Contains(b, []byte(`"transition_id":"SCAN_LIFECYCLE:99:history"`)) {
+					t.Fatalf("enrichment body = %s", b)
+				}
+			}
+		})
+	}
 }
