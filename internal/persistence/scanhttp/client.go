@@ -198,7 +198,10 @@ func (c *Client) doJSONOnce(ctx context.Context, method, requestURL string, user
 		return err
 	}
 	req.Header.Set(headerAuthorization, "Bearer "+c.token)
-	req.Header.Set(headerUserID, userID.String())
+	// A nil user means the route takes no user (GET /enrichments).
+	if userID != uuid.Nil {
+		req.Header.Set(headerUserID, userID.String())
+	}
 	if tenant := strings.TrimSpace(tenantID); tenant != "" {
 		req.Header.Set(headerTenantID, tenant)
 	}
