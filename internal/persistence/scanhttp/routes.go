@@ -15,6 +15,12 @@ const (
 
 	// WalletScanTransition is POST /internal/scan/v1/wallets/scans/{scan_id}/transition.
 	WalletScanTransition = "/wallets/scans/{scan_id}/transition"
+
+	// WalletScanEnrichmentTransition is POST /internal/scan/v1/wallets/scans/{scan_id}/enrichments/{enrichment_id}/transition.
+	WalletScanEnrichmentTransition = "/wallets/scans/{scan_id}/enrichments/{enrichment_id}/transition"
+
+	// Enrichments is GET /internal/scan/v1/enrichments, the open-enrichment list.
+	Enrichments = "/enrichments"
 )
 
 const (
