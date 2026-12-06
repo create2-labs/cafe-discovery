@@ -23,6 +23,7 @@ type Connection interface {
 	PublishJetStream(subject string, data []byte) error
 	ListStreamPayloads(ctx context.Context) ([][]byte, error)
 	ConsumeWalletLifecycle(ctx context.Context, handler func(msg jetstream.Msg)) error
+	ConsumeEnrichmentLifecycle(ctx context.Context, handler func(msg jetstream.Msg)) error
 	Subscribe(subject string, handler func(msg *nats.Msg)) (*nats.Subscription, error)
 	QueueSubscribe(subject, queue string, handler func(msg *nats.Msg)) (*nats.Subscription, error)
 	Close()

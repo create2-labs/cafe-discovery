@@ -58,6 +58,10 @@ func (m *countingNATS) ConsumeWalletLifecycle(context.Context, func(jetstream.Ms
 	return nil
 }
 
+func (m *countingNATS) ConsumeEnrichmentLifecycle(context.Context, func(jetstream.Msg)) error {
+	return nil
+}
+
 func (m *countingNATS) Subscribe(string, func(msg *natsio.Msg)) (*natsio.Subscription, error) {
 	return nil, nil
 }
