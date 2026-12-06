@@ -157,6 +157,9 @@ func (c *abandonConn) ListStreamPayloads(context.Context) ([][]byte, error) { re
 func (c *abandonConn) ConsumeWalletLifecycle(context.Context, func(jetstream.Msg)) error {
 	return nil
 }
+func (c *abandonConn) ConsumeEnrichmentLifecycle(context.Context, func(jetstream.Msg)) error {
+	return nil
+}
 func (c *abandonConn) Subscribe(string, func(*natsio.Msg)) (*natsio.Subscription, error) {
 	return nil, nil
 }

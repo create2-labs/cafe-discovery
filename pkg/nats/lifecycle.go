@@ -40,6 +40,12 @@ func walletLifecycleConsumerConfig() jetstream.ConsumerConfig {
 // ConsumeWalletLifecycle binds discovery-wallet-lifecycle on SCAN_LIFECYCLE.
 // The consumer stays alive until ctx is cancelled.
 func (nc *natsConnection) ConsumeWalletLifecycle(ctx context.Context, handler func(msg jetstream.Msg)) error {
+	return nc.consumeLifecycle(ctx, StreamScanLifecycle, walletLifecycleConsumerConfig(), "wallet lifecycle", handler)
+}
+
+// consumeLifecycle binds the durable consumer cfg on stream and delivers each
+// message to handler until ctx is cancelled. label names the consumer in logs.
+func (nc *natsConnection) consumeLifecycle(ctx context.Context, stream string, cfg jetstream.ConsumerConfig, label string, handler func(msg jetstream.Msg)) error {
 	if nc.conn == nil {
 		return errors.New("nats connection is nil")
 	}
@@ -47,17 +53,16 @@ func (nc *natsConnection) ConsumeWalletLifecycle(ctx context.Context, handler fu
 	if err != nil {
 		return fmt.Errorf("jetstream: %w", err)
 	}
-	stream, err := js.Stream(ctx, StreamScanLifecycle)
+	st, err := js.Stream(ctx, stream)
 	if err != nil {
-		return fmt.Errorf("stream %s: %w", StreamScanLifecycle, err)
+		return fmt.Errorf("stream %s: %w", stream, err)
 	}
-	cfg := walletLifecycleConsumerConfig()
-	consumer, err := stream.CreateOrUpdateConsumer(ctx, cfg)
+	consumer, err := st.CreateOrUpdateConsumer(ctx, cfg)
 	if err != nil {
 		return fmt.Errorf("consumer %s: %w", cfg.Durable, err)
 	}
 	cc, err := consumer.Consume(handler, jetstream.ConsumeErrHandler(func(_ jetstream.ConsumeContext, err error) {
-		log.Error().Err(err).Str("durable", cfg.Durable).Msg("wallet lifecycle consumer error")
+		log.Error().Err(err).Str("durable", cfg.Durable).Msg(label + " consumer error")
 	}))
 	if err != nil {
 		return fmt.Errorf("consume %s: %w", cfg.Durable, err)
