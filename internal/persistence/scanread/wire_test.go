@@ -9,6 +9,7 @@ import (
 	"cafe-discovery/internal/domain"
 
 	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
+	"github.com/google/uuid"
 )
 
 const (
@@ -17,6 +18,7 @@ const (
 	rowAddr   = "0x1111111111111111111111111111111111111111"
 	rowTarget = "0x2222222222222222222222222222222222222222"
 	rowTxHash = "0x3333333333333333333333333333333333333333333333333333333333333333"
+	enrID     = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
 )
 
 // decodeRow decodes a row literal as the client does.
@@ -153,7 +155,7 @@ func TestWalletRowToEntity_NotCompleted(t *testing.T) {
 	if ent.AccountType != "" || ent.ObservedAt != nil {
 		t.Fatalf("account_type = %q observed_at = %v", ent.AccountType, ent.ObservedAt)
 	}
-	if ent.Chains == nil || ent.UnobservedChainIDs == nil || ent.Anomalies == nil || ent.RelatedAddresses == nil {
+	if ent.Chains == nil || ent.UnobservedChainIDs == nil || ent.Anomalies == nil || ent.RelatedAddresses == nil || ent.Enrichments == nil {
 		t.Fatalf("lists must be non-nil: %#v", ent)
 	}
 	if len(ent.Chains)+len(ent.UnobservedChainIDs)+len(ent.Anomalies)+len(ent.RelatedAddresses) != 0 {
@@ -169,7 +171,7 @@ func TestWalletRowToEntity_NilListsBecomeEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("WalletRowToEntity: %v", err)
 	}
-	if ent.Chains == nil || ent.UnobservedChainIDs == nil || ent.Anomalies == nil || ent.RelatedAddresses == nil {
+	if ent.Chains == nil || ent.UnobservedChainIDs == nil || ent.Anomalies == nil || ent.RelatedAddresses == nil || ent.Enrichments == nil {
 		t.Fatalf("lists must be non-nil: %#v", ent)
 	}
 }
@@ -184,6 +186,11 @@ func TestWalletRowToEntity_RejectsDefects(t *testing.T) {
 	}{
 		{"account_type", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","account_type":"smart_account"}`, "wallet scan row: account_type"},
 		{"observed_at", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","account_type":"eoa","observed_at":"not-a-time"}`, "wallet scan row: observed_at"},
+		// CA4.1: an enrichment outside the stored vocabulary is a defect of the row.
+		{"enrichment_id", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","enrichments":[{"enrichment_id":"nope","family":"history","status":"PENDING","chains":[]}]}`, "wallet scan row: enrichments"},
+		{"enrichment_family", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","enrichments":[{"enrichment_id":"` + enrID + `","family":"unknown","status":"PENDING","chains":[]}]}`, "wallet scan row: enrichments"},
+		{"enrichment_status", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","enrichments":[{"enrichment_id":"` + enrID + `","family":"history","status":"COMPLETED","chains":[]}]}`, "wallet scan row: enrichments"},
+		{"enrichment_chain_outcome", `{"id":"` + rowID + `","user_id":"` + rowUserID + `","enrichments":[{"enrichment_id":"` + enrID + `","family":"history","status":"PENDING","chains":[{"chain_id":1,"outcome":"unknown"}]}]}`, "wallet scan row: enrichments"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -225,5 +232,45 @@ func TestOptionalTime(t *testing.T) {
 	}
 	if _, err = optionalTime("not-a-time"); err == nil {
 		t.Fatal("want an error for an unparsable time")
+	}
+}
+
+// CA4.1, CA4.3, CA4.4: a PENDING history with pending, not_observed, and error chains maps unchanged.
+func TestWalletRowToEntity_Enrichments(t *testing.T) {
+	t.Parallel()
+	w := decodeRow(t, `{
+		"id":"`+rowID+`","user_id":"`+rowUserID+`","address":"`+rowAddr+`","account_type":"eoa","status":"SUCCESS",
+		"enrichments":[{
+			"enrichment_id":"`+enrID+`","family":"history","status":"PENDING","error":"",
+			"chains":[
+				{"chain_id":1,"outcome":"pending","code":"","transaction_hash":"","deployer":"","creation_tx_hash":""},
+				{"chain_id":8453,"outcome":"not_observed","code":"","transaction_hash":"","deployer":"","creation_tx_hash":""},
+				{"chain_id":10,"outcome":"error","code":"nonce_unread","transaction_hash":"","deployer":"","creation_tx_hash":""}
+			]
+		},{
+			"enrichment_id":"dddddddd-dddd-4ddd-8ddd-dddddddddddd","family":"history","status":"DONE",
+			"chains":[{"chain_id":1,"outcome":"observed","transaction_hash":"`+rowTxHash+`"}]
+		}]
+	}`)
+	ent, err := WalletRowToEntity(w)
+	if err != nil {
+		t.Fatalf("WalletRowToEntity: %v", err)
+	}
+	want := []domain.ScanEnrichment{
+		{
+			EnrichmentID: uuid.MustParse(enrID), Family: "history", Status: "PENDING",
+			Chains: []domain.EnrichmentChain{
+				{ChainID: 1, Outcome: "pending"},
+				{ChainID: 8453, Outcome: "not_observed"},
+				{ChainID: 10, Outcome: "error", Code: "nonce_unread"},
+			},
+		},
+		{
+			EnrichmentID: uuid.MustParse("dddddddd-dddd-4ddd-8ddd-dddddddddddd"), Family: "history", Status: "DONE",
+			Chains: []domain.EnrichmentChain{{ChainID: 1, Outcome: "observed", TransactionHash: rowTxHash}},
+		},
+	}
+	if !reflect.DeepEqual(ent.Enrichments, want) {
+		t.Fatalf("enrichments = %#v, want %#v", ent.Enrichments, want)
 	}
 }

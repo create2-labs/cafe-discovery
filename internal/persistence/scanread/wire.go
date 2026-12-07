@@ -7,6 +7,7 @@ import (
 
 	"cafe-discovery/internal/domain"
 
+	enrichmentrequestv1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentrequest/v1"
 	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/google/uuid"
 )
@@ -22,6 +23,7 @@ type WalletScanRowWire struct {
 	UnobservedChainIDs []int64              `json:"unobserved_chain_ids"`
 	Anomalies          []addressv1.Anomaly  `json:"anomalies"`
 	RelatedAddresses   []RelatedAddressWire `json:"related_addresses"`
+	Enrichments        []EnrichmentWire     `json:"enrichments"`
 	Algorithm          string               `json:"algorithm"`
 	NISTLevel          int                  `json:"nist_level"`
 	KeyExposed         bool                 `json:"key_exposed"`
@@ -42,6 +44,25 @@ type RelatedAddressWire struct {
 	Role           string `json:"role"`
 	Address        string `json:"address"`
 	CreationTxHash string `json:"creation_tx_hash"`
+}
+
+// EnrichmentWire is one item of enrichments in a wallet row (by-id route only).
+type EnrichmentWire struct {
+	EnrichmentID string                `json:"enrichment_id"`
+	Family       string                `json:"family"`
+	Status       string                `json:"status"`
+	Chains       []EnrichmentChainWire `json:"chains"`
+	Error        string                `json:"error"`
+}
+
+// EnrichmentChainWire is one chain of an enrichment in a wallet row.
+type EnrichmentChainWire struct {
+	ChainID         int64  `json:"chain_id"`
+	Outcome         string `json:"outcome"`
+	Code            string `json:"code"`
+	TransactionHash string `json:"transaction_hash"`
+	Deployer        string `json:"deployer"`
+	CreationTxHash  string `json:"creation_tx_hash"`
 }
 
 // TLSScanRowWire mirrors cafe-persistence internal scan v1 TLS row JSON.
@@ -134,6 +155,10 @@ func WalletRowToEntity(w WalletScanRowWire) (*domain.ScanResultEntity, error) {
 			CreationTxHash: r.CreationTxHash,
 		})
 	}
+	enrichments, err := enrichmentsToDomain(w.Enrichments)
+	if err != nil {
+		return nil, err
+	}
 	return &domain.ScanResultEntity{
 		ID:                 id,
 		UserID:             userID,
@@ -156,7 +181,53 @@ func WalletRowToEntity(w WalletScanRowWire) (*domain.ScanResultEntity, error) {
 		UnobservedChainIDs: nonNil(w.UnobservedChainIDs),
 		Anomalies:          nonNil(w.Anomalies),
 		RelatedAddresses:   related,
+		Enrichments:        enrichments,
 	}, nil
+}
+
+var errEnrichments = errors.New("wallet scan row: enrichments")
+
+// enrichmentsToDomain maps the enrichments of a row in row order. A value
+// outside the stored vocabulary is a Persistence defect.
+func enrichmentsToDomain(in []EnrichmentWire) ([]domain.ScanEnrichment, error) {
+	out := make([]domain.ScanEnrichment, 0, len(in))
+	for _, e := range in {
+		id, err := uuid.Parse(strings.TrimSpace(e.EnrichmentID))
+		if err != nil || !enrichmentrequestv1.Family(e.Family).IsValid() || !validEnrichmentStatus(e.Status) {
+			return nil, errEnrichments
+		}
+		chains := make([]domain.EnrichmentChain, 0, len(e.Chains))
+		for _, c := range e.Chains {
+			if !validChainOutcome(c.Outcome) {
+				return nil, errEnrichments
+			}
+			chains = append(chains, domain.EnrichmentChain(c))
+		}
+		out = append(out, domain.ScanEnrichment{
+			EnrichmentID: id,
+			Family:       e.Family,
+			Status:       e.Status,
+			Chains:       chains,
+			Error:        e.Error,
+		})
+	}
+	return out, nil
+}
+
+func validEnrichmentStatus(s string) bool {
+	switch s {
+	case "PENDING", "RUNNING", "DONE", "ERROR":
+		return true
+	}
+	return false
+}
+
+func validChainOutcome(s string) bool {
+	switch s {
+	case "pending", "observed", "not_observed", "error":
+		return true
+	}
+	return false
 }
 
 // nonNil returns an empty non-nil slice for a nil one, so that every encoder writes [].

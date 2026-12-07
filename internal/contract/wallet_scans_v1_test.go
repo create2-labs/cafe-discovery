@@ -672,7 +672,7 @@ func TestDiscoveryV1WalletScans_listItemSynopsisExcludesPostureFields(t *testing
 	}
 	forbidden := []string{
 		"result", "wallet_type", "current_pq_posture", "algorithm", "type",
-		"account_type", "chains", "unobserved_chain_ids", "related_addresses", "anomalies", "observed_at",
+		"account_type", "chains", "unobserved_chain_ids", "related_addresses", "anomalies", "enrichments", "observed_at",
 		"nist_level", "risk_score", "key_exposed", "observations", "networks",
 		"delegations", "first_seen", "last_seen", "scanned_at",
 		"public_key", "transaction_hash", "exposed_network", "public_key_recovery",
@@ -788,7 +788,7 @@ func TestDiscoveryV1WalletScans_detailIncludesResultAtTerminal(t *testing.T) {
 		t.Fatal("terminal detail must include result object")
 	}
 	for _, key := range []string{
-		"account_type", "observed_at", "chains", "unobserved_chain_ids", "related_addresses", "anomalies",
+		"account_type", "observed_at", "chains", "unobserved_chain_ids", "related_addresses", "anomalies", "enrichments",
 		"current_pq_posture", "target_address", "chain_ids",
 		"public_key", "transaction_hash", "exposed_network", "public_key_recovery", "scanned_at",
 	} {
@@ -801,5 +801,62 @@ func TestDiscoveryV1WalletScans_detailIncludesResultAtTerminal(t *testing.T) {
 	}
 	if _, ok := result["last_seen"]; ok {
 		t.Fatal("terminal detail must not include last_seen")
+	}
+}
+
+// CA4.1, CA4.2: the by-id detail of a completed scan serves the stored enrichments unchanged;
+// the list items of the same scan carry none.
+func TestDiscoveryV1WalletScans_detailCarriesEnrichmentsListDoesNot(t *testing.T) {
+	t.Parallel()
+	owner := uuid.MustParse("30303030-3030-3030-3030-303030303030")
+	scanID := uuid.MustParse("40404040-4040-4040-4040-404040404040")
+	enrID := uuid.MustParse("50505050-5050-5050-5050-505050505050")
+	address := "0x0802b015613ef6701192811e595e085a9c560caf"
+	ent := walletScanEntity(scanID, owner, address)
+	ent.Enrichments = []domain.ScanEnrichment{{
+		EnrichmentID: enrID, Family: "history", Status: "PENDING",
+		Chains: []domain.EnrichmentChain{{ChainID: 1, Outcome: "pending"}},
+	}}
+	repo := &memoryWalletScanRepo{byOwner: map[uuid.UUID][]*domain.ScanResultEntity{owner: {ent}}}
+	h := handler.NewDiscoveryHandlerForContractTestFromRepo(repo)
+	app := fiber.New(fiber.Config{})
+	app.Use(func(c fiber.Ctx) error {
+		c.Locals("user_id", owner)
+		return c.Next()
+	})
+	app.Get("/wallets/scans", h.ListDiscoveryV1WalletScans)
+	app.Get("/wallets/scans/:scan_id", h.GetDiscoveryV1WalletScan)
+
+	get := func(path string) map[string]any {
+		resp, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != fiber.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, resp.StatusCode)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		return body
+	}
+
+	result, _ := get("/wallets/scans/" + scanID.String())["result"].(map[string]any)
+	list, ok := result["enrichments"].([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("detail enrichments = %#v, want one item", result["enrichments"])
+	}
+	item := list[0].(map[string]any)
+	if item["enrichment_id"] != enrID.String() || item["family"] != "history" || item["status"] != "PENDING" {
+		t.Fatalf("detail enrichment = %v", item)
+	}
+
+	for _, row := range get("/wallets/scans?address=" + address)["items"].([]any) {
+		if _, ok := row.(map[string]any)["enrichments"]; ok {
+			t.Fatal("list item must not carry enrichments")
+		}
 	}
 }
