@@ -198,6 +198,7 @@ func NewContainer(cfgChain *config.ChainConfig) (*Container, error) {
 	go service.RunScanRequestAbandoner(context.Background(), natsConn, scanUsageLedgerRepo, scanClient)
 	go service.RunWalletLifecycleConsumer(context.Background(), natsConn, scanClient)
 	go service.RunEnrichmentLifecycleConsumer(context.Background(), natsConn, scanClient)
+	go service.RunEnrichmentAbandoner(context.Background(), scanClient)
 
 	// Subscribe to scan.ready so backend is notified when a scan is stored (Redis/Postgres).
 	if _, err := natsConn.Subscribe(lifecyclev1.SubjectScanReady, func(msg *natsio.Msg) {
