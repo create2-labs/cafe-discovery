@@ -22,6 +22,7 @@ func walletScanResultV1(e *domain.ScanResultEntity) fiber.Map {
 		"unobserved_chain_ids": nonNil(e.UnobservedChainIDs),
 		"related_addresses":    nonNil(e.RelatedAddresses),
 		"anomalies":            nonNil(e.Anomalies),
+		"enrichments":          enrichmentsV1(e.Enrichments),
 		"current_pq_posture":   nistLevelToPQPosture(e.NISTLevel),
 		"observations":         []any{},
 		// UI parity (legacy address-keyed hydration; PR13a)
@@ -40,6 +41,25 @@ func walletScanResultV1(e *domain.ScanResultEntity) fiber.Map {
 	}
 	if observedAt := formatTimeRFC3339Nano(e.ObservedAt); observedAt != "" {
 		out["observed_at"] = observedAt
+	}
+	return out
+}
+
+// enrichmentsV1 presents the enrichments in row order. The status and the chain
+// outcomes are the stored values, unchanged; error appears only when non-empty.
+func enrichmentsV1(in []domain.ScanEnrichment) []fiber.Map {
+	out := make([]fiber.Map, 0, len(in))
+	for _, e := range in {
+		item := fiber.Map{
+			"enrichment_id": e.EnrichmentID.String(),
+			"family":        e.Family,
+			"status":        e.Status,
+			"chains":        nonNil(e.Chains),
+		}
+		if e.Error != "" {
+			item["error"] = e.Error
+		}
+		out = append(out, item)
 	}
 	return out
 }

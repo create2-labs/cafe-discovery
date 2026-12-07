@@ -607,7 +607,7 @@ components:
 
         **Must not appear on list items:** `result`, `account_type`, `current_pq_posture`,
         `algorithm`, `nist_level`, `risk_score`, `key_exposed`, `observations`, `chains`,
-        `unobserved_chain_ids`, `related_addresses`, `anomalies`, `observed_at`, or any other
+        `unobserved_chain_ids`, `related_addresses`, `anomalies`, `enrichments`, `observed_at`, or any other
         field from `WalletScanResult`. **`status`** is lifecycle metadata, not posture.
       properties:
         scan_id:
@@ -715,6 +715,7 @@ components:
         - unobserved_chain_ids
         - related_addresses
         - anomalies
+        - enrichments
         - public_key
         - transaction_hash
         - exposed_network
@@ -780,6 +781,13 @@ components:
           items:
             type: string
             enum: [contract_with_eoa_activity]
+        enrichments:
+          type: array
+          description: |
+            Enrichments of the scan, in creation order. Empty when there is none, and for a failed
+            scan. Absent from list items.
+          items:
+            $ref: "#/components/schemas/ScanEnrichment"
         observed_at:
           type: string
           format: date-time
@@ -804,6 +812,54 @@ components:
           format: date-time
           description: |
             `observed_at` when present, otherwise the time of the last change of the scan.
+
+    ScanEnrichment:
+      type: object
+      required: [enrichment_id, family, status, chains]
+      description: One enrichment of the scan, with the stored status unchanged.
+      properties:
+        enrichment_id:
+          type: string
+          format: uuid
+        family:
+          type: string
+          enum: [history, deployer]
+        status:
+          type: string
+          enum: [PENDING, RUNNING, DONE, ERROR]
+        chains:
+          type: array
+          items:
+            $ref: "#/components/schemas/EnrichmentChain"
+        error:
+          type: string
+          description: Cause of the failure. Present only when non-empty.
+
+    EnrichmentChain:
+      type: object
+      required: [chain_id, outcome]
+      description: |
+        State of one chain of an enrichment. `pending` means the source has not answered yet.
+        `not_observed` means the source answered with no transaction, never that the address
+        never transacted. `error` with code `nonce_unread` means the nonce of the chain could not
+        be read during the qualification; only a new scan of the address retries it. `error`
+        without code means the enrichment failed or was abandoned; the `error` of the enrichment
+        gives the cause.
+      properties:
+        chain_id:
+          type: integer
+          format: int64
+        outcome:
+          type: string
+          enum: [pending, observed, not_observed, error]
+        code:
+          type: string
+        transaction_hash:
+          type: string
+        deployer:
+          type: string
+        creation_tx_hash:
+          type: string
 
     AddressQualificationChain:
       type: object

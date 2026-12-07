@@ -35,6 +35,7 @@ type ScanResultEntity struct {
 	UnobservedChainIDs []int64               `gorm:"-" json:"-"`
 	Anomalies          []addressv1.Anomaly   `gorm:"-" json:"-"`
 	RelatedAddresses   []RelatedAddress      `gorm:"-" json:"-"`
+	Enrichments        []ScanEnrichment      `gorm:"-" json:"-"`
 }
 
 // TableName specifies the table name for GORM

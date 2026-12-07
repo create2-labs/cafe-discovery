@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -229,7 +230,7 @@ func TestWalletScanResultV1_FailedScan(t *testing.T) {
 			t.Fatalf("failed scan must omit %q", k)
 		}
 	}
-	for _, k := range []string{"chain_ids", "chains", "unobserved_chain_ids", "related_addresses", "anomalies"} {
+	for _, k := range []string{"chain_ids", "chains", "unobserved_chain_ids", "related_addresses", "anomalies", "enrichments"} {
 		if l := jsonList(t, doc, k); len(l) != 0 {
 			t.Fatalf("%s = %v, want []", k, l)
 		}
@@ -363,5 +364,86 @@ func TestTlsScanDetailV1_DefaultFlag(t *testing.T) {
 	}
 	if _, ok := doc["result"]; !ok {
 		t.Fatal("expected result on terminal default scan")
+	}
+}
+
+// CA4.1, CA4.2, CA4.3, CA4.4, CA4.7: the public enrichments object keeps the stored status and outcomes.
+func TestWalletScanResultV1_Enrichments(t *testing.T) {
+	t.Parallel()
+	enrID := uuid.MustParse("cccccccc-cccc-4ccc-8ccc-cccccccccccc")
+	txHash := "0x3333333333333333333333333333333333333333333333333333333333333333"
+	cases := []struct {
+		name string
+		enr  domain.ScanEnrichment
+		want map[string]any
+	}{
+		{
+			name: "pending while the scan is terminal (CA4.1)",
+			enr: domain.ScanEnrichment{EnrichmentID: enrID, Family: "history", Status: "PENDING", Chains: []domain.EnrichmentChain{
+				{ChainID: 1, Outcome: "pending"},
+				{ChainID: 8453, Outcome: "not_observed"},
+				{ChainID: 10, Outcome: "error", Code: "nonce_unread"},
+			}},
+			want: map[string]any{"enrichment_id": enrID.String(), "family": "history", "status": "PENDING", "chains": []any{
+				map[string]any{"chain_id": float64(1), "outcome": "pending"},
+				map[string]any{"chain_id": float64(8453), "outcome": "not_observed"},
+				map[string]any{"chain_id": float64(10), "outcome": "error", "code": "nonce_unread"},
+			}},
+		},
+		{
+			name: "done with an observed chain (CA4.2)",
+			enr: domain.ScanEnrichment{EnrichmentID: enrID, Family: "history", Status: "DONE", Chains: []domain.EnrichmentChain{
+				{ChainID: 1, Outcome: "observed", TransactionHash: txHash},
+			}},
+			want: map[string]any{"enrichment_id": enrID.String(), "family": "history", "status": "DONE", "chains": []any{
+				map[string]any{"chain_id": float64(1), "outcome": "observed", "transaction_hash": txHash},
+			}},
+		},
+		{
+			name: "error after the abandon (CA4.4)",
+			enr: domain.ScanEnrichment{EnrichmentID: enrID, Family: "history", Status: "ERROR", Error: "timeout", Chains: []domain.EnrichmentChain{
+				{ChainID: 1, Outcome: "error"},
+			}},
+			want: map[string]any{"enrichment_id": enrID.String(), "family": "history", "status": "ERROR", "error": "timeout", "chains": []any{
+				map[string]any{"chain_id": float64(1), "outcome": "error"},
+			}},
+		},
+		{
+			name: "zero nonce done with not_observed chains (CA4.3, CA4.7)",
+			enr: domain.ScanEnrichment{EnrichmentID: enrID, Family: "history", Status: "DONE", Chains: []domain.EnrichmentChain{
+				{ChainID: 1, Outcome: "not_observed"},
+				{ChainID: 8453, Outcome: "not_observed"},
+			}},
+			want: map[string]any{"enrichment_id": enrID.String(), "family": "history", "status": "DONE", "chains": []any{
+				map[string]any{"chain_id": float64(1), "outcome": "not_observed"},
+				map[string]any{"chain_id": float64(8453), "outcome": "not_observed"},
+			}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			observed := time.Date(2026, 10, 5, 8, 47, 0, 0, time.UTC)
+			ent := &domain.ScanResultEntity{
+				Address:     "0x5555555555555555555555555555555555555555",
+				AccountType: addressv1.AccountTypeEOA,
+				ObservedAt:  &observed,
+				Status:      scan.StateSUCCESS,
+				Enrichments: []domain.ScanEnrichment{tc.enr},
+			}
+			list := jsonList(t, resultDoc(t, walletScanResultV1(ent)), "enrichments")
+			if len(list) != 1 || !reflect.DeepEqual(list[0], tc.want) {
+				t.Fatalf("enrichments = %#v, want [%#v]", list, tc.want)
+			}
+		})
+	}
+}
+
+// CA4.1: a scan without enrichment serves an empty list, not a missing key.
+func TestWalletScanResultV1_NoEnrichmentsServesEmptyList(t *testing.T) {
+	t.Parallel()
+	doc := resultDoc(t, walletScanResultV1(&domain.ScanResultEntity{Address: "0x5555555555555555555555555555555555555555", Status: scan.StateSUCCESS}))
+	if l := jsonList(t, doc, "enrichments"); len(l) != 0 {
+		t.Fatalf("enrichments = %v, want []", l)
 	}
 }
