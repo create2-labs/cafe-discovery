@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0](https://github.com/create2-labs/cafe-discovery/compare/v3.0.0...v3.1.0) (2026-12-07)
+
+
+### 🚀 Features
+
+* **api:** expose enrichments in the wallet scan detail ([#173](https://github.com/create2-labs/cafe-discovery/issues/173)) ([74e31ca](https://github.com/create2-labs/cafe-discovery/commit/74e31ca90b70a9153aba01ee0aee322ba1c8b38f))
+* **scan:** call the enrichment transition and open-enrichment routes ([#167](https://github.com/create2-labs/cafe-discovery/issues/167)) ([f50a9c9](https://github.com/create2-labs/cafe-discovery/commit/f50a9c9593c5c6a6b3b6093d9928f4befae931a8))
+* **scan:** consume the enrichment lifecycle stream ([#171](https://github.com/create2-labs/cafe-discovery/issues/171)) ([e6ffbee](https://github.com/create2-labs/cafe-discovery/commit/e6ffbee777e73cae837e4d7ad797e1e3cf7754d0))
+* **scan:** decide enrichment transitions ([#169](https://github.com/create2-labs/cafe-discovery/issues/169)) ([080c2f2](https://github.com/create2-labs/cafe-discovery/commit/080c2f22a2bcbc2877542d6c7a8d9819a3fadd3a))
+* **scan:** fail an enrichment after its delay ([#172](https://github.com/create2-labs/cafe-discovery/issues/172)) ([7c0d0b6](https://github.com/create2-labs/cafe-discovery/commit/7c0d0b61911be763ca6688554664115530be1847))
+* **scan:** start the included history after an eoa scan ([#170](https://github.com/create2-labs/cafe-discovery/issues/170)) ([3d6c247](https://github.com/create2-labs/cafe-discovery/commit/3d6c247395ce1f01f7babe18d3c2f520528c6796))
+
 ## [3.0.0](https://github.com/create2-labs/cafe-discovery/compare/v2.2.1...v3.0.0) (2026-12-03)
 
 
