@@ -1,6 +1,6 @@
 module cafe-discovery
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/create2-labs/cafe-contracts v1.1.0
