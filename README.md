@@ -355,7 +355,7 @@ Client HTTP → Discovery  → NATS (publish) → Scanner → NATS (scan.started
 
 ### Data structure (CPM export contract)
 
-Discovery remains the **owner** of internal scan models and persistence (for example wallet scan results and `ScanResultEntity`). The **normative wire contract** for a wallet observation is defined in **`cafe-contracts`** (`observation/wallet/v01`, `event_type` `cafe.discovery.wallet.observed`, `event_version` `v0.1`). Discovery does not build that export; the persistence service does (see Runtime below). Discovery maps the networks stored in a scan row to numeric `chain_ids` for its v1 scan list and detail responses (`chainIDsForNetworks` in `internal/handler/discovery_v1_scans.go`), using `config.ChainConfig.ChainIDByNetwork()`, built from `blockchains[].name` and `chain_id`.
+Discovery remains the **owner** of internal scan models and persistence (for example wallet scan results and `ScanResultEntity`). The **normative wire contract** for a wallet observation is defined in **`cafe-contracts`** (`observation/wallet/v01`, `event_type` `cafe.discovery.wallet.observed`, `event_version` `v0.1`). Discovery does not build that export; the persistence service does (see Runtime below). Chain ids are numeric EVM chain ids end to end. A wallet scan request carries the `chain_id` of every `blockchains[]` entry of the configuration (`config.ChainConfig.ChainIDs()`). The v1 scan list and detail responses read the chains the persistence service recorded for the scan row and return their ids as `chain_ids` (`ScanResultEntity.ObservedChainIDs()`: unique, ascending), with `unobserved_chain_ids` in the detail response; Discovery does not map network names to chain ids.
 
 **Runtime:** the **persistence service** publishes the JSON to NATS subject **`cafe.discovery.events.wallet.observed.v0_1`** (constant `cafenatsv01.NATSSubjectDiscoveryWalletObservedV01` in `cafe-contracts`) after a successful wallet `scan.completed` persistence path, only when the scanned address is an `eoa` (Postgres + Redis + `scan.ready`). Publication is best-effort (logged on validation/publish failure; scan write is not rolled back).
 
@@ -366,7 +366,7 @@ Discovery remains the **owner** of internal scan models and persistence (for exa
 | Contract ID | `cafe.discovery.wallet.observed` at version **`v0.1`** (`event_type` / `event_version` on the wire) |
 | Wire types & vocabulary | Packaged in **`cafe-contracts`**; CPM owns semantics; exported strings are stable enums / patterns |
 | Producer label | JSON field `producer` must be `cafe-discovery` where the contract requires it |
-| Chain identity | **Numeric EVM chain IDs** in `chain_ids`, from config mapping; omit unknown networks (no sentinel `0`) |
+| Chain identity | **Numeric EVM chain IDs** in `chain_ids`: the chains observed for the scan, unique and ascending (no sentinel `0`) |
 | Discovery-only fields | User rows, plan limits, scanner job internals, raw CBOM blobs — **not** part of this export |
 
 **Envelope (observation event)** — top-level fields CPM validates for v0.1:
