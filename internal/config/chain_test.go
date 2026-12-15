@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	enrichmentrequestv1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentrequest/v1"
 )
 
 func TestChainConfig_Validate_ok(t *testing.T) {
@@ -152,7 +154,83 @@ func TestLoadChainConfigIgnoresUnreadKeys(t *testing.T) {
 	}
 	got := cfg.Blockchains[0]
 	want := Blockchain{Name: "base", RPC: "https://base-rpc.example", ChainID: 8453}
-	if got != want {
+	if got.Name != want.Name || got.RPC != want.RPC || got.ChainID != want.ChainID || len(got.EnrichmentFamilies) != 0 {
 		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func loadChainDoc(t *testing.T, doc string) (*ChainConfig, error) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return LoadChainConfig(path)
+}
+
+// CA5.9
+func TestChainConfig_EnrichmentFamilies(t *testing.T) {
+	t.Parallel()
+	const head = "blockchains:\n  - name: eth\n    rpc: \"https://eth-rpc.example\"\n    chain_id: 1\n  - name: base\n    rpc: \"https://base-rpc.example\"\n    chain_id: 8453\n"
+	tests := []struct {
+		name    string
+		field   string
+		wantErr string
+	}{
+		{name: "absent is valid", field: ""},
+		{name: "null is valid", field: "    enrichment_families: null\n"},
+		{name: "empty list is valid", field: "    enrichment_families: []\n"},
+		{name: "deployer is valid", field: "    enrichment_families: [deployer]\n"},
+		{
+			name:    "history is refused",
+			field:   "    enrichment_families: [history]\n",
+			wantErr: `blockchains[1] (base): enrichment_families: history is included in the scan, not ordered`,
+		},
+		{
+			name:    "unknown family is refused",
+			field:   "    enrichment_families: [foo]\n",
+			wantErr: `blockchains[1] (base): enrichment_families: unknown family "foo"`,
+		},
+		{
+			name:    "duplicate family is refused",
+			field:   "    enrichment_families: [deployer, deployer]\n",
+			wantErr: `blockchains[1] (base): enrichment_families: duplicate family "deployer"`,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg, err := loadChainDoc(t, head+tc.field)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if cfg.Blockchains[0].EnrichmentFamilies != nil {
+					t.Fatalf("first chain declares %v, want none", cfg.Blockchains[0].EnrichmentFamilies)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("got %v, want an error containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// CA5.9
+func TestChainConfig_DeclaresFamily(t *testing.T) {
+	t.Parallel()
+	cfg, err := loadChainDoc(t, "blockchains:\n  - name: eth\n    rpc: \"https://eth-rpc.example\"\n    chain_id: 1\n    enrichment_families: [deployer]\n  - name: op\n    rpc: \"https://op-rpc.example\"\n    chain_id: 10\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.DeclaresFamily(1, enrichmentrequestv1.FamilyDeployer) {
+		t.Error("chain 1 lists deployer: want true")
+	}
+	if cfg.DeclaresFamily(10, enrichmentrequestv1.FamilyDeployer) {
+		t.Error("chain 10 declares none: want false")
+	}
+	if cfg.DeclaresFamily(999, enrichmentrequestv1.FamilyDeployer) {
+		t.Error("unknown chain: want false")
 	}
 }

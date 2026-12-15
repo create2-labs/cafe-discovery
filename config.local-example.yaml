@@ -40,6 +40,7 @@ blockchains:
   - name: ethereum-mainnet
     rpc: "https://ethereum-rpc.publicnode.com"
     chain_id: 1
+    # enrichment_families: [deployer]  # ordered families with a source on this chain; none by default
 
   - name: optimism
     rpc: "https://optimism-rpc.publicnode.com"

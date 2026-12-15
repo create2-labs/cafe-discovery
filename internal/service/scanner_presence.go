@@ -37,6 +37,7 @@ type ScannerPresenceTracker struct {
 	sub           *natsio.Subscription
 	subTLS        *natsio.Subscription
 	subWallet     *natsio.Subscription
+	subDeployer   *natsio.Subscription
 	sweepEvery    time.Duration
 	silentAfter   time.Duration
 	sweepStop     chan struct{}
@@ -83,6 +84,14 @@ func NewScannerPresenceTracker(conn nats.Connection, redis redisconn.Connection)
 			return nil, err
 		}
 		t.subWallet = subWallet
+		subDeployer, err := conn.Subscribe(heartbeatv1.SubjectScannerHeartbeatEnrichmentDeployer, t.handleKindHeartbeat(heartbeatv1.KindEnrichmentDeployer))
+		if err != nil {
+			_ = subWallet.Unsubscribe()
+			_ = subTLS.Unsubscribe()
+			_ = sub.Unsubscribe()
+			return nil, err
+		}
+		t.subDeployer = subDeployer
 		log.Info().Str("heartbeat_tls", heartbeatv1.SubjectScannerHeartbeatTLS).Str("heartbeat_wallet", heartbeatv1.SubjectScannerHeartbeatWallet).Msg("Scanner heartbeat tracker subscribed")
 	}
 	go t.runWalletSweep()
@@ -103,6 +112,19 @@ func (t *ScannerPresenceTracker) handleHeartbeat(kind string) func(*natsio.Msg) 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = t.redis.Set(ctx, key, h.Timestamp, scannerHeartbeatTTL).Err()
+	}
+}
+
+// handleKindHeartbeat is handleHeartbeat for a subject shared by several kinds:
+// the contract leaves the kind check to the consumer, so a message of another kind is ignored.
+func (t *ScannerPresenceTracker) handleKindHeartbeat(kind string) func(*natsio.Msg) {
+	record := t.handleHeartbeat(kind)
+	return func(msg *natsio.Msg) {
+		h, err := heartbeatv1.Decode(msg.Data)
+		if err != nil || h.Kind != kind {
+			return
+		}
+		record(msg)
 	}
 }
 
@@ -277,6 +299,9 @@ func (t *ScannerPresenceTracker) Close() error {
 	}
 	if t.subWallet != nil {
 		_ = t.subWallet.Unsubscribe()
+	}
+	if t.subDeployer != nil {
+		_ = t.subDeployer.Unsubscribe()
 	}
 	if t.sub != nil {
 		return t.sub.Unsubscribe()
