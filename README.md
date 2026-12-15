@@ -731,6 +731,7 @@ Note:
 - For local Docker Compose, use service names (e.g., `postgres`, `nats`, `redis`) as hostnames
 - The `CONFIG_PATH` environment variable can be used to specify a custom config file path (default: `config.yaml`)
 - `blockchains[]` holds at least one entry, each with a positive `chain_id` unique in the list (validated when `LoadChainConfig` runs). Its chain identifiers, in configuration order, are the `chain_ids` of every address scan request on `scan.requested.wallet`.
+- `enrichment_families` lists the ordered enrichment families that have a source on that chain (`deployer`); absent means none, and a family is offered only on a scan where one chain of its account type declares it.
 
 ## Prerequisites
 

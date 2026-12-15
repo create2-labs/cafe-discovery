@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	natsconn "cafe-discovery/pkg/nats"
 	redisconn "cafe-discovery/pkg/redis"
 
+	heartbeatv1 "github.com/create2-labs/cafe-contracts/discovery/scannerheartbeat/v1"
 	presencev1 "github.com/create2-labs/cafe-contracts/discovery/scannerpresence/v1"
 	natsio "github.com/nats-io/nats.go"
 	"github.com/redis/go-redis/v9"
@@ -293,3 +295,96 @@ func (s stubRedis) Ping(context.Context) *redis.StatusCmd {
 }
 
 var _ redisconn.Connection = stubRedis{}
+
+// fakeNATS records the handler of each subscribed subject.
+type fakeNATS struct {
+	natsconn.Connection
+	handlers map[string]func(*natsio.Msg)
+}
+
+func (f *fakeNATS) Subscribe(subject string, h func(*natsio.Msg)) (*natsio.Subscription, error) {
+	if f.handlers == nil {
+		f.handlers = map[string]func(*natsio.Msg){}
+	}
+	f.handlers[subject] = h
+	return nil, nil
+}
+
+// recordingRedis keeps what Set writes so that Get reads it back.
+type recordingRedis struct {
+	stubRedis
+	set map[string]bool
+}
+
+func (r *recordingRedis) Set(_ context.Context, key string, _ interface{}, _ time.Duration) *redis.StatusCmd {
+	r.set[key] = true
+	return redis.NewStatusResult("OK", nil)
+}
+
+func (r *recordingRedis) Get(_ context.Context, key string) *redis.StringCmd {
+	if r.set[key] {
+		return redis.NewStringResult("1", nil)
+	}
+	return redis.NewStringResult("", redis.Nil)
+}
+
+func heartbeatMsg(t *testing.T, kind string) *natsio.Msg {
+	t.Helper()
+	body, err := json.Marshal(heartbeatv1.Message{ScannerID: "deployer-1", Kind: kind, Timestamp: "2026-12-15T10:00:00Z"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &natsio.Msg{Data: body}
+}
+
+// CA5.9
+func TestDeployerHeartbeatSetsPresence(t *testing.T) {
+	t.Run("message with its kind makes the deployer present", func(t *testing.T) {
+		nc := &fakeNATS{}
+		rd := &recordingRedis{set: map[string]bool{}}
+		tr, err := NewScannerPresenceTracker(nc, rd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(tr.stopSweep)
+		h := nc.handlers[heartbeatv1.SubjectScannerHeartbeatEnrichmentDeployer]
+		if h == nil {
+			t.Fatal("no subscription on the deployer heartbeat subject")
+		}
+		if tr.HasScanner("enrichment.deployer") {
+			t.Fatal("deployer present before any heartbeat")
+		}
+		h(heartbeatMsg(t, heartbeatv1.KindEnrichmentDeployer))
+		if !tr.HasScanner("enrichment.deployer") {
+			t.Fatal("deployer heartbeat did not set presence")
+		}
+	})
+	t.Run("message with another kind sets nothing", func(t *testing.T) {
+		nc := &fakeNATS{}
+		rd := &recordingRedis{set: map[string]bool{}}
+		tr, err := NewScannerPresenceTracker(nc, rd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(tr.stopSweep)
+		h := nc.handlers[heartbeatv1.SubjectScannerHeartbeatEnrichmentDeployer]
+		if h == nil {
+			t.Fatal("no subscription on the deployer heartbeat subject")
+		}
+		h(heartbeatMsg(t, heartbeatv1.KindWallet))
+		if tr.HasScanner("enrichment.deployer") || len(rd.set) != 0 {
+			t.Fatalf("a wallet-kind message set presence: %v", rd.set)
+		}
+	})
+	t.Run("without Redis no heartbeat subscription is made", func(t *testing.T) {
+		nc := &fakeNATS{}
+		tr, err := NewScannerPresenceTracker(nc, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(tr.stopSweep)
+		if _, ok := nc.handlers[heartbeatv1.SubjectScannerHeartbeatEnrichmentDeployer]; ok {
+			t.Fatal("deployer heartbeat subscribed without Redis")
+		}
+	})
+}
