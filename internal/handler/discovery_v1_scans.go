@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strconv"
@@ -10,6 +12,7 @@ import (
 	"cafe-discovery/internal/address"
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/internal/persistence/scanpending"
+	"cafe-discovery/internal/service"
 	"cafe-discovery/pkg/scan"
 
 	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
@@ -152,7 +155,21 @@ func (h *DiscoveryHandler) GetDiscoveryV1WalletScan(c fiber.Ctx) error {
 			return respondScanReadError(c, qerr, "scan detail is temporarily unavailable")
 		}
 		if ent != nil {
-			return c.JSON(walletScanDetailV1(ent))
+			var offers []service.OrderableFamily
+			if walletEntityIsCompleted(ent) {
+				latest, lerr := h.isLatestWalletScan(userID, ent)
+				if lerr != nil {
+					slog.Error("latest wallet scan lookup failed", "scan_id", scanID, "error", lerr)
+					return c.Status(fiber.StatusServiceUnavailable).JSON(v1ErrorBody(fiber.Map{
+						"error":   "service_unavailable",
+						"message": "scan detail is temporarily unavailable",
+					}))
+				}
+				if h.cfgChain != nil {
+					offers = service.OrderableFamilies(ent, latest, h.cfgChain)
+				}
+			}
+			return c.JSON(walletScanDetailV1(ent, offers))
 		}
 	}
 
@@ -209,15 +226,29 @@ func walletScanLifecycleStatusV1(dbStatus string) string {
 	}
 }
 
-// walletScanDetailV1 maps a row to WalletScanDetail. result is attached only at terminal states.
-func walletScanDetailV1(e *domain.ScanResultEntity) fiber.Map {
+// isLatestWalletScan reports whether e is the latest wallet scan of its address for the user.
+// A nil repository gives false.
+func (h *DiscoveryHandler) isLatestWalletScan(userID uuid.UUID, e *domain.ScanResultEntity) (bool, error) {
+	if h.scanResultRepo == nil {
+		return false, nil
+	}
+	rows, err := h.scanResultRepo.ListOwnerWalletScansByAddress(userID, e.Address)
+	if err != nil {
+		return false, fmt.Errorf("list wallet scans of the address: %w", err)
+	}
+	return len(rows) > 0 && rows[0].ID == e.ID, nil
+}
+
+// walletScanDetailV1 maps a row to WalletScanDetail. result is attached only at terminal states;
+// offers are the orderable families of the scan.
+func walletScanDetailV1(e *domain.ScanResultEntity, offers []service.OrderableFamily) fiber.Map {
 	st := walletScanLifecycleStatusV1(e.Status)
 	out := fiber.Map{
 		"scan_id": e.ID.String(),
 		"status":  st,
 	}
 	if scan.IsTerminal(e.Status) {
-		out["result"] = walletScanResultV1(e)
+		out["result"] = walletScanResultV1(e, offers)
 	}
 	return out
 }
