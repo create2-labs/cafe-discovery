@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"cafe-discovery/internal/domain"
+	"cafe-discovery/internal/service"
 	"cafe-discovery/pkg/scan"
 
+	enrichmentrequestv1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentrequest/v1"
 	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/google/uuid"
 )
@@ -70,7 +72,7 @@ func TestWalletScanResultV1_EOA(t *testing.T) {
 		Status:    scan.StateSUCCESS,
 		UpdatedAt: observed.Add(time.Hour),
 	}
-	doc := resultDoc(t, walletScanResultV1(ent))
+	doc := resultDoc(t, walletScanResultV1(ent, nil))
 	assertNoRemovedKeys(t, doc)
 	if doc["account_type"] != "eoa" { // CA1.2
 		t.Fatalf("account_type = %v", doc["account_type"])
@@ -140,7 +142,7 @@ func TestWalletScanResultV1_Contract(t *testing.T) {
 		},
 		Status: scan.StateSUCCESS,
 	}
-	doc := resultDoc(t, walletScanResultV1(ent))
+	doc := resultDoc(t, walletScanResultV1(ent, nil))
 	assertNoRemovedKeys(t, doc)
 	if doc["account_type"] != "contract" {
 		t.Fatalf("account_type = %v", doc["account_type"])
@@ -172,7 +174,7 @@ func TestWalletScanResultV1_Blank(t *testing.T) {
 		Chains:      []addressv1.Chain{{ChainID: 1, Qualification: addressv1.QualificationBlank, Nonce: &nonce}},
 		Status:      scan.StateSUCCESS,
 	}
-	doc := resultDoc(t, walletScanResultV1(ent))
+	doc := resultDoc(t, walletScanResultV1(ent, nil))
 	assertNoRemovedKeys(t, doc)
 	if doc["account_type"] != "blank" {
 		t.Fatalf("account_type = %v", doc["account_type"])
@@ -201,7 +203,7 @@ func TestWalletScanResultV1_UnobservedChainCarriesNoQualification(t *testing.T) 
 		UnobservedChainIDs: []int64{10},
 		Status:             scan.StateSUCCESS,
 	}
-	doc := resultDoc(t, walletScanResultV1(ent))
+	doc := resultDoc(t, walletScanResultV1(ent, nil))
 	if u := jsonList(t, doc, "unobserved_chain_ids"); len(u) != 1 || u[0] != float64(10) { // CA2.2
 		t.Fatalf("unobserved_chain_ids = %v", u)
 	}
@@ -223,7 +225,7 @@ func TestWalletScanResultV1_FailedScan(t *testing.T) {
 		Status:    scan.StateFAILED,
 		UpdatedAt: updated,
 	}
-	doc := resultDoc(t, walletScanResultV1(ent))
+	doc := resultDoc(t, walletScanResultV1(ent, nil))
 	assertNoRemovedKeys(t, doc)
 	for _, k := range []string{"account_type", "observed_at"} {
 		if _, ok := doc[k]; ok {
@@ -258,7 +260,7 @@ func TestWalletScanResultV1_recoveryFieldsAndScanTime(t *testing.T) {
 		CreatedAt:         created,
 		UpdatedAt:         updated,
 	}
-	body := walletScanResultV1(ent)
+	body := walletScanResultV1(ent, nil)
 	if _, ok := body["first_seen"]; ok {
 		t.Fatalf("first_seen = %v", body["first_seen"])
 	}
@@ -293,7 +295,7 @@ func TestWalletScanResultV1_scanTimeFallsBackToUpdatedAt(t *testing.T) {
 		Status:    scan.StateSUCCESS,
 		UpdatedAt: updated,
 	}
-	body := walletScanResultV1(ent)
+	body := walletScanResultV1(ent, nil)
 	if body["public_key"] != "" || body["transaction_hash"] != "" || body["exposed_network"] != "" {
 		t.Fatalf("empty recovery proof = %#v", body)
 	}
@@ -431,7 +433,7 @@ func TestWalletScanResultV1_Enrichments(t *testing.T) {
 				Status:      scan.StateSUCCESS,
 				Enrichments: []domain.ScanEnrichment{tc.enr},
 			}
-			list := jsonList(t, resultDoc(t, walletScanResultV1(ent)), "enrichments")
+			list := jsonList(t, resultDoc(t, walletScanResultV1(ent, nil)), "enrichments")
 			if len(list) != 1 || !reflect.DeepEqual(list[0], tc.want) {
 				t.Fatalf("enrichments = %#v, want [%#v]", list, tc.want)
 			}
@@ -442,8 +444,25 @@ func TestWalletScanResultV1_Enrichments(t *testing.T) {
 // CA4.1: a scan without enrichment serves an empty list, not a missing key.
 func TestWalletScanResultV1_NoEnrichmentsServesEmptyList(t *testing.T) {
 	t.Parallel()
-	doc := resultDoc(t, walletScanResultV1(&domain.ScanResultEntity{Address: "0x5555555555555555555555555555555555555555", Status: scan.StateSUCCESS}))
+	doc := resultDoc(t, walletScanResultV1(&domain.ScanResultEntity{Address: "0x5555555555555555555555555555555555555555", Status: scan.StateSUCCESS}, nil))
 	if l := jsonList(t, doc, "enrichments"); len(l) != 0 {
 		t.Fatalf("enrichments = %v, want []", l)
+	}
+}
+
+// CA5.1: the offers are served as {family, cost, chain_ids}; no offer serves [] (not a missing key).
+func TestWalletScanResultV1_OrderableFamilies(t *testing.T) {
+	t.Parallel()
+	ent := &domain.ScanResultEntity{Address: "0x5555555555555555555555555555555555555555", Status: scan.StateSUCCESS}
+	offers := []service.OrderableFamily{{Family: enrichmentrequestv1.FamilyDeployer, Cost: 1, ChainIDs: []int64{1, 137}}}
+	got := jsonList(t, resultDoc(t, walletScanResultV1(ent, offers)), "orderable_families")
+	want := []any{map[string]any{"family": "deployer", "cost": float64(1), "chain_ids": []any{float64(1), float64(137)}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("orderable_families = %#v, want %#v", got, want)
+	}
+	for _, none := range [][]service.OrderableFamily{nil, {}} {
+		if l := jsonList(t, resultDoc(t, walletScanResultV1(ent, none)), "orderable_families"); len(l) != 0 {
+			t.Fatalf("orderable_families = %v, want []", l)
+		}
 	}
 }

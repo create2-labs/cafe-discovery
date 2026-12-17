@@ -607,7 +607,7 @@ components:
 
         **Must not appear on list items:** `result`, `account_type`, `current_pq_posture`,
         `algorithm`, `nist_level`, `risk_score`, `key_exposed`, `observations`, `chains`,
-        `unobserved_chain_ids`, `related_addresses`, `anomalies`, `enrichments`, `observed_at`, or any other
+        `unobserved_chain_ids`, `related_addresses`, `anomalies`, `enrichments`, `orderable_families`, `observed_at`, or any other
         field from `WalletScanResult`. **`status`** is lifecycle metadata, not posture.
       properties:
         scan_id:
@@ -716,6 +716,7 @@ components:
         - related_addresses
         - anomalies
         - enrichments
+        - orderable_families
         - public_key
         - transaction_hash
         - exposed_network
@@ -788,6 +789,15 @@ components:
             scan. Absent from list items.
           items:
             $ref: "#/components/schemas/ScanEnrichment"
+        orderable_families:
+          type: array
+          description: |
+            The enrichment families the user can order on this scan. Offered only on the latest scan
+            of the address for the user, completed with a result; empty otherwise. One credit per
+            family, whatever the number of chains. A family already ordered on the scan is not
+            offered again. The chains are those the family will read. Absent from list items.
+          items:
+            $ref: "#/components/schemas/OrderableFamily"
         observed_at:
           type: string
           format: date-time
@@ -812,6 +822,30 @@ components:
           format: date-time
           description: |
             `observed_at` when present, otherwise the time of the last change of the scan.
+
+    EnrichmentFamily:
+      type: string
+      enum: [deployer]
+      description: An enrichment family that can be ordered.
+
+    OrderableFamily:
+      type: object
+      required: [family, cost, chain_ids]
+      description: A family the user can order on the scan.
+      properties:
+        family:
+          $ref: "#/components/schemas/EnrichmentFamily"
+        cost:
+          type: integer
+          enum: [1]
+          description: Credits the order costs, whatever the number of chains.
+        chain_ids:
+          type: array
+          minItems: 1
+          description: The chains the family will read.
+          items:
+            type: integer
+            format: int64
 
     ScanEnrichment:
       type: object

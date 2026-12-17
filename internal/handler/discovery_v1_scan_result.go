@@ -4,13 +4,15 @@ import (
 	"time"
 
 	"cafe-discovery/internal/domain"
+	"cafe-discovery/internal/service"
 
 	"github.com/gofiber/fiber/v3"
 )
 
 // walletScanResultV1 presents the address qualification and the posture of a
-// wallet scan; the lists are never null.
-func walletScanResultV1(e *domain.ScanResultEntity) fiber.Map {
+// wallet scan; the lists are never null. offers are the orderable families of the scan; nil for
+// a caller that carries none.
+func walletScanResultV1(e *domain.ScanResultEntity, offers []service.OrderableFamily) fiber.Map {
 	scannedAt := e.ObservedAt
 	if scannedAt == nil {
 		scannedAt = &e.UpdatedAt
@@ -23,6 +25,7 @@ func walletScanResultV1(e *domain.ScanResultEntity) fiber.Map {
 		"related_addresses":    nonNil(e.RelatedAddresses),
 		"anomalies":            nonNil(e.Anomalies),
 		"enrichments":          enrichmentsV1(e.Enrichments),
+		"orderable_families":   orderableFamiliesV1(offers),
 		"current_pq_posture":   nistLevelToPQPosture(e.NISTLevel),
 		"observations":         []any{},
 		// UI parity (legacy address-keyed hydration; PR13a)
@@ -144,4 +147,13 @@ func formatTimeRFC3339Nano(t *time.Time) string {
 		return ""
 	}
 	return t.UTC().Format(time.RFC3339Nano)
+}
+
+// orderableFamiliesV1 presents the offers; the list is never null.
+func orderableFamiliesV1(offers []service.OrderableFamily) []fiber.Map {
+	out := make([]fiber.Map, 0, len(offers))
+	for _, o := range offers {
+		out = append(out, fiber.Map{"family": string(o.Family), "cost": o.Cost, "chain_ids": o.ChainIDs})
+	}
+	return out
 }

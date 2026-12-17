@@ -61,7 +61,7 @@ func TestWalletScanResultOpenAPI(t *testing.T) {
 	wantProps := []string{
 		"account_type", "algorithm", "anomalies", "chain_ids", "chains", "current_pq_posture",
 		"enrichments", "exposed_network", "key_exposed", "nist_level", "observations", "observed_at",
-		"public_key", "public_key_recovery", "related_addresses", "risk_score", "scanned_at",
+		"orderable_families", "public_key", "public_key_recovery", "related_addresses", "risk_score", "scanned_at",
 		"target_address", "transaction_hash", "unobserved_chain_ids",
 	}
 	props := yamlMap(t, result, "properties")
@@ -69,8 +69,8 @@ func TestWalletScanResultOpenAPI(t *testing.T) {
 		t.Fatalf("properties = %v, want %v", got, wantProps)
 	}
 	wantRequired := []string{
-		"anomalies", "chain_ids", "chains", "enrichments", "exposed_network", "public_key",
-		"public_key_recovery", "related_addresses", "transaction_hash", "unobserved_chain_ids",
+		"anomalies", "chain_ids", "chains", "enrichments", "exposed_network", "orderable_families",
+		"public_key", "public_key_recovery", "related_addresses", "transaction_hash", "unobserved_chain_ids",
 	}
 	if got := stringList(t, result["required"]); !reflect.DeepEqual(got, wantRequired) {
 		t.Fatalf("required = %v, want %v", got, wantRequired)
@@ -116,6 +116,18 @@ func TestWalletScanResultOpenAPI(t *testing.T) {
 	if got := stringList(t, yamlMap(t, enrChainProps, "outcome")["enum"]); !reflect.DeepEqual(got, []string{"error", "not_observed", "observed", "pending"}) {
 		t.Fatalf("EnrichmentChain outcome enum = %v", got)
 	}
+
+	// CA5.1: the offer schema, one credit per family.
+	offer := yamlMap(t, schemas, "OrderableFamily")
+	if got := sortedKeys(yamlMap(t, offer, "properties")); !reflect.DeepEqual(got, []string{"chain_ids", "cost", "family"}) {
+		t.Fatalf("OrderableFamily properties = %v", got)
+	}
+	if got := stringList(t, offer["required"]); !reflect.DeepEqual(got, []string{"chain_ids", "cost", "family"}) {
+		t.Fatalf("OrderableFamily required = %v", got)
+	}
+	if got := stringList(t, yamlMap(t, schemas, "EnrichmentFamily")["enum"]); !reflect.DeepEqual(got, []string{"deployer"}) {
+		t.Fatalf("EnrichmentFamily enum = %v", got)
+	}
 }
 
 func TestWalletScanResultV1MatchesOpenAPI(t *testing.T) {
@@ -143,7 +155,7 @@ func TestWalletScanResultV1MatchesOpenAPI(t *testing.T) {
 			EnrichmentID: uuid.MustParse("cccccccc-cccc-4ccc-8ccc-cccccccccccc"), Family: "history", Status: "PENDING",
 			Chains: []domain.EnrichmentChain{{ChainID: 1, Outcome: "pending"}},
 		}},
-	})
+	}, nil)
 	for key := range body {
 		if _, ok := props[key]; !ok {
 			t.Errorf("served key %q is not a WalletScanResult property", key)
