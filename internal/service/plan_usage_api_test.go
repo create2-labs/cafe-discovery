@@ -17,6 +17,13 @@ type usageAPILedgerStub struct {
 	endpointUsed     int64
 	endpointVisible  int64
 	endpointInFlight int64
+
+	// enrichmentUsed is the count of enrichment ledger rows (wallet bucket).
+	enrichmentUsed int64
+	// enrichRes and enrichErr configure ReserveEnrichmentUsage; gotEnrichLimit records its quota limit.
+	enrichRes      repository.EnrichmentReservation
+	enrichErr      error
+	gotEnrichLimit int
 }
 
 func (s *usageAPILedgerStub) RecordSuccessUsage(uuid.UUID, uuid.UUID, domain.ScanUsageKind) error {
@@ -59,6 +66,13 @@ func (s *usageAPILedgerStub) ReserveScanUsage(uuid.UUID, uuid.UUID, domain.ScanU
 	return repository.ScanUsageReservation{}, nil
 }
 func (s *usageAPILedgerStub) ReleaseSuccessUsageByScanID(uuid.UUID) error { return nil }
+func (s *usageAPILedgerStub) ReserveEnrichmentUsage(_ uuid.UUID, _ uuid.UUID, quotaLimit int) (repository.EnrichmentReservation, error) {
+	s.gotEnrichLimit = quotaLimit
+	return s.enrichRes, s.enrichErr
+}
+func (s *usageAPILedgerStub) CountWalletBucketUsage(uuid.UUID) (int64, error) {
+	return s.walletUsed + s.enrichmentUsed, nil
+}
 func (s *usageAPILedgerStub) ListOpenScanReservations() ([]repository.OpenScanReservation, error) {
 	return nil, nil
 }

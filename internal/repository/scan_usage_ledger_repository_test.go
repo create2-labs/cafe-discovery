@@ -3,6 +3,7 @@ package repository
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"cafe-discovery/internal/domain"
 	"cafe-discovery/pkg/scan"
@@ -402,5 +403,154 @@ func TestListOpenScanReservations_TerminalResultIsExcluded(t *testing.T) {
 	}
 	if _, ok := got[runningID]; !ok {
 		t.Fatal("running scan was not listed")
+	}
+}
+
+// seedLedgerRow inserts a ledger row directly, since RecordSuccessUsage refuses the enrichment kind.
+func seedLedgerRow(t *testing.T, db *gorm.DB, userID, scanID uuid.UUID, kind domain.ScanUsageKind) {
+	t.Helper()
+	row := domain.ScanUsageEventEntity{UserID: userID, ScanID: scanID, ScanKind: kind, ConsumedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)}
+	if err := db.Create(&row).Error; err != nil {
+		t.Fatalf("seed %s row: %v", kind, err)
+	}
+}
+
+func countLedgerRows(t *testing.T, db *gorm.DB, userID uuid.UUID, kind domain.ScanUsageKind) int64 {
+	t.Helper()
+	var n int64
+	if err := db.Model(&domain.ScanUsageEventEntity{}).Where("user_id = ? AND scan_kind = ?", userID, kind).Count(&n).Error; err != nil {
+		t.Fatalf("count %s rows: %v", kind, err)
+	}
+	return n
+}
+
+func TestReserveEnrichmentUsage(t *testing.T) {
+	tests := []struct {
+		name        string
+		walletRows  int
+		enrichRows  int
+		limit       int
+		reuseID     bool
+		wantOutcome EnrichmentReservationOutcome
+		wantRows    int64 // enrichment rows after the call
+	}{
+		// CA5.2: a first order reserves one credit.
+		{name: "first order is reserved", limit: 3, wantOutcome: EnrichmentReserved, wantRows: 1},
+		// CA5.5: the same id is never reserved twice.
+		{name: "same id is a duplicate", limit: 3, reuseID: true, wantOutcome: EnrichmentDuplicate, wantRows: 1},
+		// CA5.3: scans and ordered families share the plan limit.
+		{name: "full wallet bucket is refused", walletRows: 2, enrichRows: 1, limit: 3, wantOutcome: EnrichmentQuota, wantRows: 1},
+		// CA5.2: limit 0 is unlimited.
+		{name: "unlimited limit reserves whatever the count", walletRows: 5, enrichRows: 2, limit: 0, wantOutcome: EnrichmentReserved, wantRows: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db, repo := setupScanUsageLedgerTestDB(t)
+			userID := uuid.New()
+			enrichmentID := uuid.New()
+			for i := 0; i < tt.walletRows; i++ {
+				seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindWallet)
+			}
+			for i := 0; i < tt.enrichRows; i++ {
+				seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindEnrichment)
+			}
+			if tt.reuseID {
+				first, err := repo.ReserveEnrichmentUsage(userID, enrichmentID, tt.limit)
+				if err != nil || first.Outcome != EnrichmentReserved {
+					t.Fatalf("first reserve: outcome=%q err=%v", first.Outcome, err)
+				}
+			}
+
+			res, err := repo.ReserveEnrichmentUsage(userID, enrichmentID, tt.limit)
+			if err != nil {
+				t.Fatalf("reserve: %v", err)
+			}
+			if res.Outcome != tt.wantOutcome {
+				t.Fatalf("outcome = %q, want %q", res.Outcome, tt.wantOutcome)
+			}
+			if got := countLedgerRows(t, db, userID, domain.ScanUsageKindEnrichment); got != tt.wantRows {
+				t.Fatalf("enrichment rows = %d, want %d", got, tt.wantRows)
+			}
+			if got := countLedgerRows(t, db, userID, domain.ScanUsageKindWallet); got != int64(tt.walletRows) {
+				t.Fatalf("wallet rows = %d, want %d (never touched)", got, tt.walletRows)
+			}
+			if tt.wantOutcome == EnrichmentQuota && res.Used != int64(tt.walletRows+tt.enrichRows) {
+				t.Fatalf("Used = %d, want %d", res.Used, tt.walletRows+tt.enrichRows)
+			}
+		})
+	}
+}
+
+// CA5.3: an ordered family takes a credit from the wallet bucket, so an address scan is refused.
+func TestReserveScanUsage_CountsEnrichmentCredits(t *testing.T) {
+	t.Run("scan and family at the limit deny the scan", func(t *testing.T) {
+		db, repo := setupScanUsageLedgerTestDB(t)
+		userID := uuid.New()
+		seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindWallet)
+		seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindEnrichment)
+
+		res, err := repo.ReserveScanUsage(userID, uuid.New(), domain.ScanUsageKindWallet, 2, 3)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if res.Reserved || res.Deny != ScanUsageDenyQuota {
+			t.Fatalf("reserved=%v deny=%q, want a quota denial", res.Reserved, res.Deny)
+		}
+	})
+	t.Run("an enrichment row is not a scan in progress", func(t *testing.T) {
+		db, repo := setupScanUsageLedgerTestDB(t)
+		userID := uuid.New()
+		seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindEnrichment)
+
+		res, err := repo.ReserveScanUsage(userID, uuid.New(), domain.ScanUsageKindWallet, 3, 1)
+		if err != nil {
+			t.Fatalf("reserve: %v", err)
+		}
+		if !res.Reserved {
+			t.Fatalf("an enrichment row used the parallel cap, deny=%q parallel=%d", res.Deny, res.ParallelInFlight)
+		}
+	})
+}
+
+// CA5.2: an enrichment row has no scan row and must never be listed as an open scan.
+func TestListOpenScanReservations_ExcludesEnrichment(t *testing.T) {
+	db, repo := setupScanUsageLedgerTestDB(t)
+	userID := uuid.New()
+	enrichmentID := uuid.New()
+	walletID := uuid.New()
+	seedLedgerRow(t, db, userID, enrichmentID, domain.ScanUsageKindEnrichment)
+	seedLedgerRow(t, db, userID, walletID, domain.ScanUsageKindWallet)
+
+	rows, err := repo.ListOpenScanReservations()
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	got := map[uuid.UUID]struct{}{}
+	for _, row := range rows {
+		got[row.ScanID] = struct{}{}
+	}
+	if _, ok := got[enrichmentID]; ok {
+		t.Fatal("enrichment row listed as an open scan reservation")
+	}
+	if _, ok := got[walletID]; !ok {
+		t.Fatal("wallet row without a scan row was not listed")
+	}
+}
+
+// CA5.2: the wallet bucket count adds wallet and enrichment rows, and only those.
+func TestCountWalletBucketUsage_CountsWalletAndEnrichment(t *testing.T) {
+	db, repo := setupScanUsageLedgerTestDB(t)
+	userID := uuid.New()
+	seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindWallet)
+	seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindEnrichment)
+	seedLedgerRow(t, db, userID, uuid.New(), domain.ScanUsageKindEndpoint)
+	seedLedgerRow(t, db, uuid.New(), uuid.New(), domain.ScanUsageKindEnrichment)
+
+	got, err := repo.CountWalletBucketUsage(userID)
+	if err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if got != 2 {
+		t.Fatalf("wallet bucket = %d, want 2", got)
 	}
 }

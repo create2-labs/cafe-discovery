@@ -98,9 +98,14 @@ func (s *PlanService) GetPlanUsage(userID uuid.UUID, ledger repository.ScanUsage
 		return nil, err
 	}
 
-	walletUsed, err := ledger.CountSuccessUsage(userID, domain.ScanUsageKindWallet)
+	// One credit per scan and per ordered family (wallet bucket).
+	walletUsed, err := ledger.CountWalletBucketUsage(userID)
 	if err != nil {
 		return nil, fmt.Errorf("count wallet ledger usage: %w", err)
+	}
+	walletSuccess, err := ledger.CountSuccessUsage(userID, domain.ScanUsageKindWallet)
+	if err != nil {
+		return nil, fmt.Errorf("count wallet scan successes: %w", err)
 	}
 	walletVisible, err := ledger.CountVisibleSuccessScans(userID, domain.ScanUsageKindWallet)
 	if err != nil {
@@ -129,7 +134,7 @@ func (s *PlanService) GetPlanUsage(userID uuid.UUID, ledger repository.ScanUsage
 		EndpointScansUsed:          int(endpointUsed),
 		WalletScansVisible:         int(walletVisible),
 		EndpointScansVisible:       int(endpointVisible),
-		WalletScansDeletedByUser:   int(walletUsed - walletVisible),
+		WalletScansDeletedByUser:   int(walletSuccess - walletVisible),
 		EndpointScansDeletedByUser: int(endpointUsed - endpointVisible),
 		WalletScansInFlight:        int(walletInFlight),
 		EndpointScansInFlight:      int(endpointInFlight),
@@ -210,6 +215,41 @@ func (s *PlanService) ReservePostScanQuota(
 		return false, usage, deny, nil
 	}
 	return true, usage, PostScanQuotaOK, nil
+}
+
+// ReserveEnrichmentQuota reserves one wallet-bucket credit for an ordered enrichment family.
+// The returned PlanUsage carries WalletScansUsed and WalletScanLimit for the refusal message.
+func (s *PlanService) ReserveEnrichmentQuota(
+	userID, enrichmentID uuid.UUID,
+	ledger repository.ScanUsageLedgerRepository,
+) (repository.EnrichmentReservation, *PlanUsage, error) {
+	if userID == uuid.Nil {
+		return repository.EnrichmentReservation{}, nil, errors.New("user not authenticated")
+	}
+	if enrichmentID == uuid.Nil {
+		return repository.EnrichmentReservation{}, nil, errors.New("enrichment id required")
+	}
+	if ledger == nil {
+		return repository.EnrichmentReservation{}, nil, errors.New("scan usage ledger required")
+	}
+	plan, err := s.GetUserPlan(userID)
+	if err != nil {
+		return repository.EnrichmentReservation{}, nil, err
+	}
+	quotaLimit := plan.WalletScanLimit
+	if plan.IsUnlimited(scan.PlanLimitKeyWallet) {
+		quotaLimit = 0
+	}
+	res, err := ledger.ReserveEnrichmentUsage(userID, enrichmentID, quotaLimit)
+	if err != nil {
+		return repository.EnrichmentReservation{}, nil, fmt.Errorf("reserve enrichment usage: %w", err)
+	}
+	usage := &PlanUsage{
+		WalletScansUsed:   int(res.Used),
+		WalletScanLimit:   plan.WalletScanLimit,
+		EndpointScanLimit: plan.EndpointScanLimit,
+	}
+	return res, usage, nil
 }
 
 func usageFromReservation(scanType string, plan *domain.Plan, res repository.ScanUsageReservation) *PlanUsage {

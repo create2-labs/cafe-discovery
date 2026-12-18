@@ -14,6 +14,9 @@ type ScanUsageKind string
 const (
 	ScanUsageKindWallet   ScanUsageKind = "wallet"
 	ScanUsageKindEndpoint ScanUsageKind = "endpoint"
+	// ScanUsageKindEnrichment marks the credit of an ordered enrichment family.
+	// It shares the wallet bucket and is handled only by the enrichment methods.
+	ScanUsageKindEnrichment ScanUsageKind = "enrichment"
 )
 
 // ScanUsageEventEntity is a ledger row for plan quota (IMM-6b P1).

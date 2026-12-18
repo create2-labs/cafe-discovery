@@ -28,6 +28,27 @@ type ScanUsageLedgerRepository interface {
 	ReleaseSuccessUsageByScanID(scanID uuid.UUID) error
 	// ListOpenScanReservations returns ledger rows that do not yet have a terminal scan result.
 	ListOpenScanReservations() ([]OpenScanReservation, error)
+	// ReserveEnrichmentUsage reserves one wallet-bucket credit for an ordered enrichment family.
+	// quotaLimit <= 0 means unlimited. A duplicate or a refusal leaves the ledger unchanged.
+	ReserveEnrichmentUsage(userID, enrichmentID uuid.UUID, quotaLimit int) (EnrichmentReservation, error)
+	// CountWalletBucketUsage counts the ledger rows of kind wallet or enrichment.
+	CountWalletBucketUsage(userID uuid.UUID) (int64, error)
+}
+
+// EnrichmentReservationOutcome is the result of ReserveEnrichmentUsage.
+type EnrichmentReservationOutcome string
+
+const (
+	EnrichmentReserved  EnrichmentReservationOutcome = "reserved"
+	EnrichmentDuplicate EnrichmentReservationOutcome = "duplicate"
+	EnrichmentQuota     EnrichmentReservationOutcome = "quota"
+)
+
+// EnrichmentReservation is the outcome of an enrichment credit reservation.
+// Used is the wallet-bucket count taken before the insert.
+type EnrichmentReservation struct {
+	Outcome EnrichmentReservationOutcome
+	Used    int64
 }
 
 // OpenScanReservation is a reserved scan that has not reached a terminal result.
@@ -176,12 +197,76 @@ func (r *scanUsageLedgerRepository) ReleaseSuccessUsageByScanID(scanID uuid.UUID
 	return r.db.Where("scan_id = ?", scanID).Delete(&domain.ScanUsageEventEntity{}).Error
 }
 
+func (r *scanUsageLedgerRepository) ReserveEnrichmentUsage(userID, enrichmentID uuid.UUID, quotaLimit int) (EnrichmentReservation, error) {
+	if enrichmentID == uuid.Nil {
+		return EnrichmentReservation{}, errors.New("enrichment id required")
+	}
+	var out EnrichmentReservation
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		// An order and an address scan of one user share one credit bucket, hence one lock.
+		if err := lockUserKindQuota(tx, userID, domain.ScanUsageKindWallet); err != nil {
+			return err
+		}
+		var existing int64
+		if err := quotaStmt(tx).Model(&domain.ScanUsageEventEntity{}).
+			Where("scan_id = ?", enrichmentID).
+			Count(&existing).Error; err != nil {
+			return err
+		}
+		if existing > 0 {
+			out.Outcome = EnrichmentDuplicate
+			return nil
+		}
+		snap, err := loadScanQuotaSnapshot(tx, userID, domain.ScanUsageKindWallet)
+		if err != nil {
+			return err
+		}
+		out.Used = snap.ledger + snap.extraInFlight
+		if quotaLimit > 0 && out.Used >= int64(quotaLimit) {
+			out.Outcome = EnrichmentQuota
+			return nil
+		}
+		res := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scan_id"}}, DoNothing: true}).
+			Create(&domain.ScanUsageEventEntity{
+				UserID:     userID,
+				ScanID:     enrichmentID,
+				ScanKind:   domain.ScanUsageKindEnrichment,
+				ConsumedAt: time.Now().UTC(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			out.Outcome = EnrichmentDuplicate
+			return nil
+		}
+		out.Outcome = EnrichmentReserved
+		return nil
+	})
+	if err != nil {
+		return EnrichmentReservation{}, err
+	}
+	return out, nil
+}
+
+func (r *scanUsageLedgerRepository) CountWalletBucketUsage(userID uuid.UUID) (int64, error) {
+	var count int64
+	err := r.db.Model(&domain.ScanUsageEventEntity{}).
+		Where("user_id = ? AND scan_kind IN ?", userID, walletBucketKinds).
+		Count(&count).Error
+	return count, err
+}
+
+// walletBucketKinds are the ledger kinds that draw on the wallet credit bucket.
+var walletBucketKinds = []domain.ScanUsageKind{domain.ScanUsageKindWallet, domain.ScanUsageKindEnrichment}
+
 func (r *scanUsageLedgerRepository) ListOpenScanReservations() ([]OpenScanReservation, error) {
 	var rows []OpenScanReservation
 	err := r.db.Raw(`
 SELECT e.scan_id, e.user_id, e.scan_kind, e.consumed_at
 FROM scan_usage_events e
-WHERE NOT EXISTS (
+WHERE e.scan_kind <> ?
+AND NOT EXISTS (
   SELECT 1 FROM scan_results s
   WHERE s.id = e.scan_id AND s.deleted_at IS NULL AND s.status IN (?, ?, ?, ?)
 )
@@ -189,6 +274,7 @@ AND NOT EXISTS (
   SELECT 1 FROM tls_scan_results t
   WHERE t.id = e.scan_id AND t.deleted_at IS NULL AND t.status IN (?, ?, ?, ?)
 )`,
+		domain.ScanUsageKindEnrichment,
 		scan.StateSUCCESS, scan.StateFAILED, scan.StateTIMEOUT, scan.StateUNREACHABLE,
 		scan.StateSUCCESS, scan.StateFAILED, scan.StateTIMEOUT, scan.StateUNREACHABLE,
 	).Scan(&rows).Error
@@ -207,8 +293,13 @@ func quotaStmt(tx *gorm.DB) *gorm.DB {
 
 func loadScanQuotaSnapshot(tx *gorm.DB, userID uuid.UUID, kind domain.ScanUsageKind) (scanQuotaSnapshot, error) {
 	var snap scanQuotaSnapshot
+	// The wallet bucket also counts the credits of ordered enrichment families.
+	ledgerKinds := []domain.ScanUsageKind{kind}
+	if kind == domain.ScanUsageKindWallet {
+		ledgerKinds = walletBucketKinds
+	}
 	if err := quotaStmt(tx).Model(&domain.ScanUsageEventEntity{}).
-		Where("user_id = ? AND scan_kind = ?", userID, kind).
+		Where("user_id = ? AND scan_kind IN ?", userID, ledgerKinds).
 		Count(&snap.ledger).Error; err != nil {
 		return snap, err
 	}
