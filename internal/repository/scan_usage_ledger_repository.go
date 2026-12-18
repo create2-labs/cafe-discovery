@@ -18,15 +18,8 @@ type ScanUsageLedgerRepository interface {
 	CountSuccessUsage(userID uuid.UUID, kind domain.ScanUsageKind) (int64, error)
 	CountInFlightScans(userID uuid.UUID, kind domain.ScanUsageKind) (int64, error)
 	CountVisibleSuccessScans(userID uuid.UUID, kind domain.ScanUsageKind) (int64, error)
-	// TryAcquireSuccessSlot returns true when ledger success count is strictly below limit.
-	// limit <= 0 means unlimited (always true). Uses a per-user/kind lock on Postgres.
-	TryAcquireSuccessSlot(userID uuid.UUID, kind domain.ScanUsageKind, limit int) (bool, error)
-
 	// InTx variants for atomic completion handling (IMM-6b-4).
 	RecordSuccessUsageInTx(tx *gorm.DB, userID, scanID uuid.UUID, kind domain.ScanUsageKind) error
-	TryAcquireSuccessSlotInTx(tx *gorm.DB, userID uuid.UUID, kind domain.ScanUsageKind, limit int) (bool, error)
-	// RecordSuccessUsageIfUnderLimitInTx atomically inserts when ledger count < limit (portable).
-	RecordSuccessUsageIfUnderLimitInTx(tx *gorm.DB, userID, scanID uuid.UUID, kind domain.ScanUsageKind, limit int) (bool, error)
 	// ReserveScanUsage inserts one ledger row when quota and the parallel cap both allow it.
 	// quotaLimit <= 0 skips the quota check. parallelCap is always enforced.
 	// A refusal leaves the ledger unchanged.
@@ -133,69 +126,6 @@ func (r *scanUsageLedgerRepository) CountVisibleSuccessScans(userID uuid.UUID, k
 	default:
 		return 0, errInvalidScanUsageKind
 	}
-}
-
-func (r *scanUsageLedgerRepository) TryAcquireSuccessSlot(userID uuid.UUID, kind domain.ScanUsageKind, limit int) (bool, error) {
-	if limit <= 0 {
-		return true, nil
-	}
-	var acquired bool
-	err := r.db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		acquired, err = r.TryAcquireSuccessSlotInTx(tx, userID, kind, limit)
-		return err
-	})
-	return acquired, err
-}
-
-func (r *scanUsageLedgerRepository) TryAcquireSuccessSlotInTx(tx *gorm.DB, userID uuid.UUID, kind domain.ScanUsageKind, limit int) (bool, error) {
-	if limit <= 0 {
-		return true, nil
-	}
-	if err := validateScanUsageKind(kind); err != nil {
-		return false, err
-	}
-	if err := lockUserKindQuota(tx, userID, kind); err != nil {
-		return false, err
-	}
-	var count int64
-	if err := tx.Model(&domain.ScanUsageEventEntity{}).
-		Where("user_id = ? AND scan_kind = ?", userID, kind).
-		Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count < int64(limit), nil
-}
-
-func (r *scanUsageLedgerRepository) RecordSuccessUsageIfUnderLimitInTx(
-	tx *gorm.DB,
-	userID, scanID uuid.UUID,
-	kind domain.ScanUsageKind,
-	limit int,
-) (bool, error) {
-	if limit <= 0 {
-		if err := r.RecordSuccessUsageInTx(tx, userID, scanID, kind); err != nil {
-			return false, err
-		}
-		return true, nil
-	}
-	if err := validateScanUsageKind(kind); err != nil {
-		return false, err
-	}
-	now := time.Now().UTC()
-	eventID := uuid.New()
-	res := tx.Exec(`
-INSERT INTO scan_usage_events (id, user_id, scan_id, scan_kind, consumed_at)
-SELECT ?, ?, ?, ?, ?
-WHERE (SELECT COUNT(*) FROM scan_usage_events WHERE user_id = ? AND scan_kind = ?) < ?
-ON CONFLICT (scan_id) DO NOTHING`,
-		eventID, userID, scanID, kind, now,
-		userID, kind, limit,
-	)
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
 }
 
 func (r *scanUsageLedgerRepository) ReserveScanUsage(

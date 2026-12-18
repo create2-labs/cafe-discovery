@@ -84,31 +84,6 @@ func TestScanUsageLedger_CountInFlightScans(t *testing.T) {
 	}
 }
 
-func TestScanUsageLedger_TryAcquireSuccessSlot_AtLimit(t *testing.T) {
-	_, repo := setupScanUsageLedgerTestDB(t)
-	userID := uuid.New()
-	limit := 2
-
-	for i := 0; i < limit; i++ {
-		if err := repo.RecordSuccessUsage(userID, uuid.New(), domain.ScanUsageKindWallet); err != nil {
-			t.Fatalf("record %d: %v", i, err)
-		}
-	}
-
-	ok, err := repo.TryAcquireSuccessSlot(userID, domain.ScanUsageKindWallet, limit)
-	if err != nil {
-		t.Fatalf("TryAcquireSuccessSlot: %v", err)
-	}
-	if ok {
-		t.Fatal("expected no slot when count == limit")
-	}
-
-	ok, err = repo.TryAcquireSuccessSlot(userID, domain.ScanUsageKindWallet, 0)
-	if err != nil || !ok {
-		t.Fatalf("unlimited limit: ok=%v err=%v", ok, err)
-	}
-}
-
 func TestScanUsageLedger_CountVisibleSuccessScans_ExcludesSoftDeleted(t *testing.T) {
 	db, repo := setupScanUsageLedgerTestDB(t)
 	userID := uuid.New()
@@ -154,56 +129,6 @@ func TestScanUsageLedger_CountVisibleSuccessScans_ExcludesSoftDeleted(t *testing
 	}
 	if visibleAfter != 0 {
 		t.Fatalf("visible after delete = %d, want 0", visibleAfter)
-	}
-}
-
-func TestScanUsageLedger_RecordSuccessUsageIfUnderLimit_Concurrent(t *testing.T) {
-	db, repo := setupScanUsageLedgerTestDB(t)
-	userID := uuid.New()
-	limit := 2
-
-	if err := repo.RecordSuccessUsage(userID, uuid.New(), domain.ScanUsageKindWallet); err != nil {
-		t.Fatalf("seed ledger: %v", err)
-	}
-
-	const workers = 8
-	var wg sync.WaitGroup
-	var recorded int64
-	var mu sync.Mutex
-
-	for i := 0; i < workers; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			scanID := uuid.New()
-			var inserted bool
-			err := db.Transaction(func(tx *gorm.DB) error {
-				var err error
-				inserted, err = repo.RecordSuccessUsageIfUnderLimitInTx(tx, userID, scanID, domain.ScanUsageKindWallet, limit)
-				return err
-			})
-			if err != nil {
-				t.Errorf("transaction: %v", err)
-				return
-			}
-			if inserted {
-				mu.Lock()
-				recorded++
-				mu.Unlock()
-			}
-		}()
-	}
-	wg.Wait()
-
-	final, err := repo.CountSuccessUsage(userID, domain.ScanUsageKindWallet)
-	if err != nil {
-		t.Fatalf("final count: %v", err)
-	}
-	if final != int64(limit) {
-		t.Fatalf("want ledger count %d after concurrent insert, got %d (recorded goroutines=%d)", limit, final, recorded)
-	}
-	if recorded != 1 {
-		t.Fatalf("want exactly 1 concurrent slot taker, got %d", recorded)
 	}
 }
 

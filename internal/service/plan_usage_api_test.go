@@ -52,17 +52,8 @@ func (s *usageAPILedgerStub) CountVisibleSuccessScans(_ uuid.UUID, kind domain.S
 		return 0, nil
 	}
 }
-func (s *usageAPILedgerStub) TryAcquireSuccessSlot(uuid.UUID, domain.ScanUsageKind, int) (bool, error) {
-	return true, nil
-}
 func (s *usageAPILedgerStub) RecordSuccessUsageInTx(*gorm.DB, uuid.UUID, uuid.UUID, domain.ScanUsageKind) error {
 	return nil
-}
-func (s *usageAPILedgerStub) TryAcquireSuccessSlotInTx(*gorm.DB, uuid.UUID, domain.ScanUsageKind, int) (bool, error) {
-	return true, nil
-}
-func (s *usageAPILedgerStub) RecordSuccessUsageIfUnderLimitInTx(*gorm.DB, uuid.UUID, uuid.UUID, domain.ScanUsageKind, int) (bool, error) {
-	return true, nil
 }
 func (s *usageAPILedgerStub) ReserveScanUsage(uuid.UUID, uuid.UUID, domain.ScanUsageKind, int, int) (repository.ScanUsageReservation, error) {
 	return repository.ScanUsageReservation{}, nil
