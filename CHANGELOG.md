@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0](https://github.com/create2-labs/cafe-discovery/compare/v3.1.0...v3.2.0) (2026-12-18)
+
+
+### 🚀 Features
+
+* **config:** declare the ordered enrichment families per chain ([#177](https://github.com/create2-labs/cafe-discovery/issues/177)) ([6492f3f](https://github.com/create2-labs/cafe-discovery/commit/6492f3fdb784ad715200256c490d9943a3667013))
+* **plan:** count the credit of an ordered family in the ledger ([#180](https://github.com/create2-labs/cafe-discovery/issues/180)) ([f078476](https://github.com/create2-labs/cafe-discovery/commit/f0784765f273217e5b8d37074746dcba292d6052))
+* **scans:** offer the orderable families in the scan detail ([#178](https://github.com/create2-labs/cafe-discovery/issues/178)) ([ce6c109](https://github.com/create2-labs/cafe-discovery/commit/ce6c10915d87a164368009bfa4e126389507b1fe))
+
+
+### 🐞 Bug Fixes
+
+* removed debug msg ([#174](https://github.com/create2-labs/cafe-discovery/issues/174)) ([4ba8cb3](https://github.com/create2-labs/cafe-discovery/commit/4ba8cb3e37098a9c413583471bbd2b1cb447ef57))
+
+
+### ✨ Polish
+
+* **plan:** remove the unused wallet-only slot methods of the ledger ([#179](https://github.com/create2-labs/cafe-discovery/issues/179)) ([159b5d8](https://github.com/create2-labs/cafe-discovery/commit/159b5d8feb844f64daf7e281641068438eb859bc))
+
 ## [3.1.0](https://github.com/create2-labs/cafe-discovery/compare/v3.0.0...v3.1.0) (2026-12-07)
 
 
