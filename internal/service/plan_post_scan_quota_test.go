@@ -30,17 +30,8 @@ func (s *postScanLedgerStub) CountInFlightScans(uuid.UUID, domain.ScanUsageKind)
 func (s *postScanLedgerStub) CountVisibleSuccessScans(uuid.UUID, domain.ScanUsageKind) (int64, error) {
 	return 0, nil
 }
-func (s *postScanLedgerStub) TryAcquireSuccessSlot(uuid.UUID, domain.ScanUsageKind, int) (bool, error) {
-	return true, nil
-}
 func (s *postScanLedgerStub) RecordSuccessUsageInTx(*gorm.DB, uuid.UUID, uuid.UUID, domain.ScanUsageKind) error {
 	return nil
-}
-func (s *postScanLedgerStub) TryAcquireSuccessSlotInTx(*gorm.DB, uuid.UUID, domain.ScanUsageKind, int) (bool, error) {
-	return true, nil
-}
-func (s *postScanLedgerStub) RecordSuccessUsageIfUnderLimitInTx(*gorm.DB, uuid.UUID, uuid.UUID, domain.ScanUsageKind, int) (bool, error) {
-	return true, nil
 }
 func (s *postScanLedgerStub) ReserveScanUsage(_ uuid.UUID, _ uuid.UUID, kind domain.ScanUsageKind, quotaLimit, parallelCap int) (repository.ScanUsageReservation, error) {
 	s.gotKind = kind
