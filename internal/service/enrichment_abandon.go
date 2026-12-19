@@ -56,7 +56,7 @@ func AbandonEnrichmentCommand(item scanhttp.OpenEnrichment) enrichmentCommand {
 		Family:       item.Family,
 		SourceStates: []string{enrichmentStatePending, enrichmentStateRunning},
 		TargetState:  enrichmentStateError,
-		QuotaAction:  walletQuotaNone,
+		QuotaAction:  enrichmentQuota(item.Family, enrichmentStateError),
 		Error:        enrichmentAbandonCause,
 	}
 }

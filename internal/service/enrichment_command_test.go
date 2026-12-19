@@ -10,6 +10,7 @@ import (
 
 	enrichmentlifecyclev1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentlifecycle/v1"
 	enrichmentrequestv1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentrequest/v1"
+	addressv1 "github.com/create2-labs/cafe-contracts/observation/address/v1"
 	"github.com/google/uuid"
 )
 
@@ -22,6 +23,10 @@ const (
 	// Literal of EnrichmentID(enrichmentTestScanID, history).
 	enrichmentTestID  = "48640859-793d-5170-898b-a304b8bd67fb"
 	enrichmentTestTxA = "0xaaaa000000000000000000000000000000000000000000000000000000000001"
+	// Literal of EnrichmentID(enrichmentTestScanID, deployer).
+	enrichmentTestDeployerID = "1c018ee7-36f0-5ae1-bc1e-3829f85ebfaa"
+	enrichmentTestCreateTx   = "0xbbbb000000000000000000000000000000000000000000000000000000000002"
+	enrichmentTestDeployer   = "0x00000000000000000000000000000000000000a1"
 )
 
 // Exact keys of a DONE body (design 6.15, rule 2); no other key is ever encoded.
@@ -187,16 +192,128 @@ func TestEnrichmentCommandFailed(t *testing.T) {
 	}
 }
 
-// CA4.5: a history error never moves the credit.
-func TestEnrichmentCommandQuotaNone(t *testing.T) {
+// CA3.2, CA5.7: a deployer answer reaches Persistence with its deployer, its creation
+// transaction and the related addresses; an answer on one chain keeps the credit.
+func TestEnrichmentCommandDeployerDone(t *testing.T) {
 	t.Parallel()
-	for subject, payload := range enrichmentSamplePayloads(t) {
-		cmd := mustEnrichmentCommand(t, subject, payload)
-		if cmd.QuotaAction != "none" {
-			t.Errorf("%s: quota_action = %q", subject, cmd.QuotaAction)
+	related := []map[string]any{{"role": "deployer", "chain_id": 1, "address": enrichmentTestDeployer}}
+	payload := enrichmentPayload(t, enrichmentDeployerBase(map[string]any{
+		"completed_at": enrichmentTestWhen,
+		"chains": []map[string]any{
+			{"chain_id": 1, "outcome": "observed", "deployer": enrichmentTestDeployer, "creation_tx_hash": enrichmentTestCreateTx},
+			{"chain_id": 137, "outcome": "not_observed"},
+			{"chain_id": 10, "outcome": "error", "code": "no_provider"},
+		},
+		"related_addresses": related,
+	}))
+	cmd := mustEnrichmentCommand(t, enrichmentlifecyclev1.SubjectEnrichmentCompleted, payload)
+	if cmd.TargetState != enrichmentStateDone || cmd.QuotaAction != walletQuotaKeep || cmd.Error != "" {
+		t.Fatalf("target %q quota %q error %q", cmd.TargetState, cmd.QuotaAction, cmd.Error)
+	}
+	if cmd.Family != enrichmentrequestv1.FamilyDeployer || cmd.EnrichmentID != uuid.MustParse(enrichmentTestDeployerID) {
+		t.Fatalf("family %q enrichment %s", cmd.Family, cmd.EnrichmentID)
+	}
+	want := &enrichmentResult{
+		Chains: []enrichmentChain{
+			{ChainID: 1, Outcome: string(enrichmentlifecyclev1.OutcomeObserved), Deployer: enrichmentTestDeployer, CreationTxHash: enrichmentTestCreateTx},
+			{ChainID: 137, Outcome: string(enrichmentlifecyclev1.OutcomeNotObserved)},
+			{ChainID: 10, Outcome: string(enrichmentlifecyclev1.OutcomeError), Code: "no_provider"},
+		},
+		RelatedAddresses: []addressv1.Related{{Role: addressv1.RelatedRoleDeployer, ChainID: 1, Address: enrichmentTestDeployer}},
+	}
+	if !reflect.DeepEqual(cmd.Result, want) {
+		t.Fatalf("result = %#v, want %#v", cmd.Result, want)
+	}
+	doc := enrichmentBodyDoc(t, cmd)
+	assertKeys(t, "body", doc, enrichmentDoneBodyKeys...)
+	var result map[string]json.RawMessage
+	mustUnmarshal(t, doc["result"], &result)
+	assertKeys(t, "result", result, "chains", "related_addresses")
+	var chains []map[string]json.RawMessage
+	mustUnmarshal(t, result["chains"], &chains)
+	if len(chains) != 3 {
+		t.Fatalf("chains = %d", len(chains))
+	}
+	assertKeys(t, "chain 0", chains[0], "chain_id", "outcome", "deployer", "creation_tx_hash")
+	assertKeys(t, "chain 1", chains[1], "chain_id", "outcome")
+	assertKeys(t, "chain 2", chains[2], "chain_id", "outcome", "code")
+}
+
+// CA3.4, CA5.8: a deployer source that answers on no chain gives an error and releases the credit.
+func TestEnrichmentCommandDeployerNoChainAnswered(t *testing.T) {
+	t.Parallel()
+	payload := enrichmentPayload(t, enrichmentDeployerBase(map[string]any{
+		"completed_at": enrichmentTestWhen,
+		"chains": []map[string]any{
+			{"chain_id": 1, "outcome": "error", "code": "deadline_exceeded"},
+			{"chain_id": 10, "outcome": "error", "code": "no_provider"},
+		},
+	}))
+	cmd := mustEnrichmentCommand(t, enrichmentlifecyclev1.SubjectEnrichmentCompleted, payload)
+	if cmd.TargetState != enrichmentStateError || cmd.QuotaAction != walletQuotaRelease || cmd.Error != enrichmentCauseNoChainAnswered {
+		t.Fatalf("target %q quota %q error %q", cmd.TargetState, cmd.QuotaAction, cmd.Error)
+	}
+	want := &enrichmentResult{Chains: []enrichmentChain{
+		{ChainID: 1, Outcome: string(enrichmentlifecyclev1.OutcomeError), Code: "deadline_exceeded"},
+		{ChainID: 10, Outcome: string(enrichmentlifecyclev1.OutcomeError), Code: "no_provider"},
+	}}
+	if !reflect.DeepEqual(cmd.Result, want) {
+		t.Fatalf("result = %#v, want chains only %#v", cmd.Result, want)
+	}
+	var result map[string]json.RawMessage
+	mustUnmarshal(t, enrichmentBodyDoc(t, cmd)["result"], &result)
+	assertKeys(t, "result", result, "chains")
+}
+
+// CA3.6, CA4.5: only the enrichment's own command moves a credit; a history never does.
+func TestEnrichmentCommandQuota(t *testing.T) {
+	t.Parallel()
+	started := map[string]any{"started_at": enrichmentTestWhen}
+	answered := map[string]any{"completed_at": enrichmentTestWhen, "chains": []map[string]any{{"chain_id": 1, "outcome": "not_observed"}}}
+	unanswered := map[string]any{"completed_at": enrichmentTestWhen, "chains": []map[string]any{{"chain_id": 1, "outcome": "error", "code": "no_provider"}}}
+	failed := map[string]any{"error": "source unreachable", "completed_at": enrichmentTestWhen}
+	const sStarted, sCompleted, sFailed = enrichmentlifecyclev1.SubjectEnrichmentStarted, enrichmentlifecyclev1.SubjectEnrichmentCompleted, enrichmentlifecyclev1.SubjectEnrichmentFailed
+	history := func(f map[string]any) []byte {
+		return enrichmentPayload(t, enrichmentBase(mergeFields(map[string]any{"public_key_recovery": "unresolved"}, f)))
+	}
+	deployer := func(f map[string]any) []byte { return enrichmentPayload(t, enrichmentDeployerBase(f)) }
+	for _, c := range []struct {
+		name    string
+		subject string
+		payload []byte
+		family  enrichmentrequestv1.Family
+		quota   string
+	}{
+		{"history started", sStarted, history(started), enrichmentrequestv1.FamilyHistory, walletQuotaNone},
+		{"history completed done", sCompleted, history(answered), enrichmentrequestv1.FamilyHistory, walletQuotaNone},
+		{"history completed error", sCompleted, history(unanswered), enrichmentrequestv1.FamilyHistory, walletQuotaNone},
+		{"history failed", sFailed, history(failed), enrichmentrequestv1.FamilyHistory, walletQuotaNone},
+		{"deployer started", sStarted, deployer(started), enrichmentrequestv1.FamilyDeployer, walletQuotaNone},
+		{"deployer completed done", sCompleted, deployer(answered), enrichmentrequestv1.FamilyDeployer, walletQuotaKeep},
+		{"deployer completed error", sCompleted, deployer(unanswered), enrichmentrequestv1.FamilyDeployer, walletQuotaRelease},
+		{"deployer failed", sFailed, deployer(failed), enrichmentrequestv1.FamilyDeployer, walletQuotaRelease},
+	} {
+		cmd := mustEnrichmentCommand(t, c.subject, c.payload)
+		if cmd.QuotaAction != c.quota || cmd.Family != c.family {
+			t.Errorf("%s: quota_action = %q family = %q, want %q %q", c.name, cmd.QuotaAction, cmd.Family, c.quota, c.family)
 		}
-		if cmd.Family != enrichmentrequestv1.FamilyHistory {
-			t.Errorf("%s: family = %q", subject, cmd.Family)
+	}
+	for _, c := range []struct {
+		family enrichmentrequestv1.Family
+		target string
+		want   string
+	}{
+		{enrichmentrequestv1.FamilyHistory, enrichmentStateRunning, walletQuotaNone},
+		{enrichmentrequestv1.FamilyHistory, enrichmentStatePending, walletQuotaNone},
+		{enrichmentrequestv1.FamilyHistory, enrichmentStateDone, walletQuotaNone},
+		{enrichmentrequestv1.FamilyHistory, enrichmentStateError, walletQuotaNone},
+		{enrichmentrequestv1.FamilyDeployer, enrichmentStateRunning, walletQuotaNone},
+		{enrichmentrequestv1.FamilyDeployer, enrichmentStatePending, walletQuotaNone},
+		{enrichmentrequestv1.FamilyDeployer, enrichmentStateDone, walletQuotaKeep},
+		{enrichmentrequestv1.FamilyDeployer, enrichmentStateError, walletQuotaRelease},
+	} {
+		if got := enrichmentQuota(c.family, c.target); got != c.want {
+			t.Errorf("enrichmentQuota(%s, %s) = %q, want %q", c.family, c.target, got, c.want)
 		}
 	}
 }
@@ -226,7 +343,6 @@ func TestEnrichmentCommandInvalid(t *testing.T) {
 	started := func(over map[string]any) []byte {
 		return enrichmentPayload(t, enrichmentBase(mergeFields(map[string]any{"started_at": enrichmentTestWhen}, over)))
 	}
-	deployerID := EnrichmentID(uuid.MustParse(enrichmentTestScanID), enrichmentrequestv1.FamilyDeployer).String()
 	for _, c := range []struct {
 		name    string
 		subject string
@@ -234,8 +350,10 @@ func TestEnrichmentCommandInvalid(t *testing.T) {
 	}{
 		{"unreadable JSON", enrichmentlifecyclev1.SubjectEnrichmentStarted, []byte(`{"family":"` + marker)},
 		{"empty payload", enrichmentlifecyclev1.SubjectEnrichmentStarted, nil},
-		{"family deployer", enrichmentlifecyclev1.SubjectEnrichmentStarted,
-			started(map[string]any{"family": "deployer", "enrichment_id": deployerID})},
+		{"history message with the deployer enrichment_id", enrichmentlifecyclev1.SubjectEnrichmentStarted,
+			started(map[string]any{"enrichment_id": enrichmentTestDeployerID})},
+		{"deployer message with the history enrichment_id", enrichmentlifecyclev1.SubjectEnrichmentStarted,
+			started(map[string]any{"family": "deployer"})},
 		{"enrichment_id not derived", enrichmentlifecyclev1.SubjectEnrichmentStarted,
 			started(map[string]any{"enrichment_id": "22222222-2222-4222-8222-222222222222"})},
 		{"scan_id unparseable", enrichmentlifecyclev1.SubjectEnrichmentStarted, started(map[string]any{"scan_id": marker})},
@@ -267,6 +385,13 @@ func enrichmentBase(over map[string]any) map[string]any {
 	return mergeFields(map[string]any{
 		"enrichment_id": enrichmentTestID, "scan_id": enrichmentTestScanID,
 		"user_id": enrichmentTestUserID, "family": "history",
+	}, over)
+}
+
+func enrichmentDeployerBase(over map[string]any) map[string]any {
+	return mergeFields(map[string]any{
+		"enrichment_id": enrichmentTestDeployerID, "scan_id": enrichmentTestScanID,
+		"user_id": enrichmentTestUserID, "family": "deployer",
 	}, over)
 }
 

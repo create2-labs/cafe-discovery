@@ -51,6 +51,16 @@ func TestAbandonEnrichmentCommand(t *testing.T) {
 	if err != nil || bytes.Contains(body, []byte(`"result"`)) {
 		t.Errorf("body %s, err %v: want no result", body, err)
 	}
+
+	// CA3.4, CA5.8: an abandoned deployer releases its credit; a history never moves one.
+	for family, want := range map[enrichmentrequestv1.Family]string{
+		enrichmentrequestv1.FamilyDeployer: walletQuotaRelease,
+		enrichmentrequestv1.FamilyHistory:  walletQuotaNone,
+	} {
+		if got := AbandonEnrichmentCommand(abandonItem(family)).QuotaAction; got != want {
+			t.Errorf("%s: quota_action = %q, want %q", family, got, want)
+		}
+	}
 }
 
 type abandonStep struct {
