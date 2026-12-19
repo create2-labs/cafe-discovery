@@ -45,6 +45,13 @@ func TestSettleEnrichmentLifecycle(t *testing.T) {
 		"chains": []map[string]any{{"chain_id": 1, "outcome": "observed", "transaction_hash": enrichmentTestTxA}},
 	}))
 	failed := enrichmentSamplePayloads(t)[enrichmentlifecyclev1.SubjectEnrichmentFailed]
+	deployerCompleted := enrichmentPayload(t, enrichmentDeployerBase(map[string]any{
+		"completed_at": enrichmentTestWhen,
+		"chains": []map[string]any{
+			{"chain_id": 1, "outcome": "observed", "deployer": enrichmentTestDeployer, "creation_tx_hash": enrichmentTestCreateTx},
+		},
+		"related_addresses": []map[string]any{{"role": "deployer", "chain_id": 1, "address": enrichmentTestDeployer}},
+	}))
 	const sStarted, sCompleted, sFailed = enrichmentlifecyclev1.SubjectEnrichmentStarted, enrichmentlifecyclev1.SubjectEnrichmentCompleted, enrichmentlifecyclev1.SubjectEnrichmentFailed
 	boom := errors.New("unavailable")
 	retry := lifeReply{outcome: "retryable_error"}
@@ -52,6 +59,7 @@ func TestSettleEnrichmentLifecycle(t *testing.T) {
 		{name: "started applied", subject: sStarted, payload: started, replies: []lifeReply{{outcome: "applied"}}, calls: 1, ack: 1, records: []string{"applied"}},
 		{name: "completed applied", subject: sCompleted, payload: completed, replies: []lifeReply{{outcome: "applied"}}, calls: 1, ack: 1, records: []string{"applied"}},
 		{name: "completed already applied", subject: sCompleted, payload: completed, replies: []lifeReply{{outcome: "already_applied"}}, calls: 1, ack: 1, records: []string{"already_applied"}},
+		{name: "deployer completed applied", subject: sCompleted, payload: deployerCompleted, replies: []lifeReply{{outcome: "applied"}}, calls: 1, ack: 1, records: []string{"applied"}},
 		{name: "failed applied", subject: sFailed, payload: failed, replies: []lifeReply{{outcome: "applied"}}, calls: 1, ack: 1, records: []string{"applied"}},
 		{name: "already running", subject: sStarted, payload: started, replies: []lifeReply{{outcome: "already_running"}}, calls: 1, ack: 1, records: []string{"already_running"}},
 		{name: "already terminal", subject: sFailed, payload: failed, replies: []lifeReply{{outcome: "already_terminal"}}, calls: 1, ack: 1, records: []string{"already_terminal"}},
