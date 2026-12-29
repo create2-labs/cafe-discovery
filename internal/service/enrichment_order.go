@@ -31,7 +31,11 @@ const (
 	orderOutcomeWorkerUnavailable = "worker_unavailable"
 	orderOutcomeLimitReached      = "limit_reached"
 	orderOutcomeRecordFailed      = "record_failed"
+	orderOutcomePublishFailed     = "publish_failed"
 )
+
+// orderPublishCause is the error of the ERROR record of a family whose publication failed.
+const orderPublishCause = "publication failed"
 
 var (
 	// ErrEnrichmentNotOrderable means the scan is not a latest SUCCESS result.
@@ -64,7 +68,7 @@ type EnrichmentOrderer struct {
 	release func(enrichmentID uuid.UUID) error
 	// apply posts a transition command to Persistence.
 	apply enrichmentApply
-	// publish publishes a request; it is used from OC-P65d.
+	// publish publishes a request on a subject.
 	publish func(subject string, payload any) error
 	// record counts one family order by family and outcome.
 	record func(family, outcome string)
@@ -110,8 +114,8 @@ type orderItem struct {
 }
 
 // Order checks the order of families on e, reserves one credit per new family, and records
-// each as PENDING, in request order (design §6.24 rule 2). It returns one enrichment per
-// requested family. It does not publish; a recorded family stays PENDING until OC-P65d.
+// each as PENDING, in request order (design §6.24 rule 2). Each family this call reserved is
+// published after its record (design §6.25). It returns one enrichment per requested family.
 func (o *EnrichmentOrderer) Order(
 	ctx context.Context,
 	userID uuid.UUID,
@@ -190,12 +194,21 @@ func (o *EnrichmentOrderer) Order(
 		}
 	}
 
-	// Step 5: the record of each new family. Families already recorded stay ordered.
+	// Step 5: the record and the publication of each new family, one after another.
+	// A family reserved by a concurrent order (Duplicate) is recorded, never published.
 	for n, it := range pending {
 		if err := o.recordFamily(ctx, userID, e, it); err != nil {
 			o.releaseFrom(e.ID, pending[n:])
 			o.finish(items, orderOutcomeRecordFailed, false)
 			return nil, fmt.Errorf("%w: record %s: %w", ErrEnrichmentUnavailable, it.family, err)
+		}
+		if it.reserved {
+			if err := o.publishFamily(ctx, userID, e, it); err != nil {
+				o.releaseFrom(e.ID, pending[n+1:])
+				it.outcome = orderOutcomePublishFailed
+				o.finish(items, orderOutcomeRecordFailed, false)
+				return nil, fmt.Errorf("%w: publish %s: %w", ErrEnrichmentUnavailable, it.family, err)
+			}
 		}
 		it.outcome = orderOutcomeOrdered
 	}
@@ -277,6 +290,50 @@ func (o *EnrichmentOrderer) recordFamily(ctx context.Context, userID uuid.UUID, 
 		}
 	}
 	return lastErr
+}
+
+// publishFamily publishes the request of a recorded family. When the publication fails, the
+// family is closed at once and its credit released (design §6.25 rule 2): the ERROR post
+// is sent once; unless it is answered applied, already_applied, or already_terminal, the
+// ledger row is released directly and the record is left to the abandon.
+func (o *EnrichmentOrderer) publishFamily(ctx context.Context, userID uuid.UUID, e *domain.ScanResultEntity, it *orderItem) error {
+	pubErr := o.publish(enrichmentrequestv1.Subject(it.family), orderRequest(userID, e, it))
+	if pubErr == nil {
+		return nil
+	}
+	cmd := enrichmentCommand{
+		ScanID:       e.ID,
+		EnrichmentID: it.enrichmentID,
+		TransitionID: "publish:" + it.enrichmentID.String(),
+		UserID:       userID,
+		Family:       it.family,
+		SourceStates: []string{enrichmentStatePending},
+		TargetState:  enrichmentStateError,
+		QuotaAction:  enrichmentQuota(it.family, enrichmentStateError),
+		Error:        orderPublishCause,
+	}
+	closed := false
+	if body, err := json.Marshal(cmd); err != nil {
+		log.Error().Err(err).Str("scan_id", e.ID.String()).Str("enrichment_id", it.enrichmentID.String()).Msg("enrichment order: close encode failed")
+	} else {
+		callCtx, cancel := context.WithTimeout(ctx, walletLifecycleTimeout)
+		outcome, _, err := o.apply(callCtx, userID, e.ID, it.enrichmentID, body)
+		cancel()
+		if err != nil {
+			o.recordTransition(sourceOrder, walletLifecycleTransport)
+		} else {
+			o.recordTransition(sourceOrder, outcome)
+			closed = outcome == "applied" || outcome == "already_applied" || outcome == "already_terminal"
+		}
+	}
+	if closed {
+		// Persistence released the credit in its transaction.
+		it.reserved = false
+	} else {
+		log.Error().Str("scan_id", e.ID.String()).Str("enrichment_id", it.enrichmentID.String()).Str("family", string(it.family)).Msg("enrichment order: close after failed publication not applied; releasing the credit directly")
+		o.releaseFrom(e.ID, []*orderItem{it})
+	}
+	return pubErr
 }
 
 // releaseFrom gives back the credit of the families of items this call reserved. A family
