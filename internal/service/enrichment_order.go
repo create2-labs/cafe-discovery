@@ -170,7 +170,7 @@ func (o *EnrichmentOrderer) Order(
 	for _, it := range pending {
 		res, usage, err := o.reserve(userID, it.enrichmentID)
 		if err != nil {
-			o.releaseFrom(pending)
+			o.releaseFrom(e.ID, pending)
 			o.finish(items, orderOutcomeRecordFailed, false)
 			return nil, fmt.Errorf("%w: reserve %s: %w", ErrEnrichmentUnavailable, it.family, err)
 		}
@@ -180,11 +180,11 @@ func (o *EnrichmentOrderer) Order(
 		case repository.EnrichmentDuplicate:
 			// A concurrent order holds the credit: record the family, never release it.
 		case repository.EnrichmentQuota:
-			o.releaseFrom(pending)
+			o.releaseFrom(e.ID, pending)
 			o.finish(items, orderOutcomeLimitReached, false)
 			return nil, &EnrichmentLimitError{Usage: usage}
 		default:
-			o.releaseFrom(pending)
+			o.releaseFrom(e.ID, pending)
 			o.finish(items, orderOutcomeRecordFailed, false)
 			return nil, fmt.Errorf("%w: reserve %s: unknown outcome %q", ErrEnrichmentUnavailable, it.family, res.Outcome)
 		}
@@ -193,7 +193,7 @@ func (o *EnrichmentOrderer) Order(
 	// Step 5: the record of each new family. Families already recorded stay ordered.
 	for n, it := range pending {
 		if err := o.recordFamily(ctx, userID, e, it); err != nil {
-			o.releaseFrom(pending[n:])
+			o.releaseFrom(e.ID, pending[n:])
 			o.finish(items, orderOutcomeRecordFailed, false)
 			return nil, fmt.Errorf("%w: record %s: %w", ErrEnrichmentUnavailable, it.family, err)
 		}
@@ -281,13 +281,13 @@ func (o *EnrichmentOrderer) recordFamily(ctx context.Context, userID uuid.UUID, 
 
 // releaseFrom gives back the credit of the families of items this call reserved. A family
 // held by a concurrent order (Duplicate) is never released.
-func (o *EnrichmentOrderer) releaseFrom(items []*orderItem) {
+func (o *EnrichmentOrderer) releaseFrom(scanID uuid.UUID, items []*orderItem) {
 	for _, it := range items {
 		if !it.reserved {
 			continue
 		}
 		if err := o.release(it.enrichmentID); err != nil {
-			log.Error().Err(err).Str("family", string(it.family)).Msg("enrichment order: release failed")
+			log.Error().Err(err).Str("scan_id", scanID.String()).Str("enrichment_id", it.enrichmentID.String()).Str("family", string(it.family)).Msg("enrichment order: release failed")
 		}
 		it.reserved = false
 	}
