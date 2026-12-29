@@ -32,6 +32,10 @@ type ScanMetrics struct {
 	// EnrichmentTransitionsTotal counts enrichment transitions posted by Discovery.
 	// Labels are source (trigger, lifecycle, abandon) and outcome; no identifier label.
 	EnrichmentTransitionsTotal *prometheus.CounterVec
+
+	// EnrichmentOrdersTotal counts enrichment family orders by family and outcome.
+	// No identifier label.
+	EnrichmentOrdersTotal *prometheus.CounterVec
 }
 
 var (
@@ -130,6 +134,13 @@ func Init() *ScanMetrics {
 			},
 			[]string{"source", "outcome"},
 		),
+		EnrichmentOrdersTotal: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Name: "cafe_discovery_enrichment_orders_total",
+				Help: "Enrichment family orders by family and outcome",
+			},
+			[]string{"family", "outcome"},
+		),
 	}
 
 	registerCollectors(
@@ -144,6 +155,7 @@ func Init() *ScanMetrics {
 		defaultMetrics.ScanAuthzDecisionsTotal,
 		defaultMetrics.WalletLifecycleTotal,
 		defaultMetrics.EnrichmentTransitionsTotal,
+		defaultMetrics.EnrichmentOrdersTotal,
 	)
 
 	initHTTPMetrics()
@@ -167,6 +179,16 @@ func (m *ScanMetrics) RecordEnrichmentTransition(source, outcome string) {
 		return
 	}
 	m.EnrichmentTransitionsTotal.WithLabelValues(source, outcome).Inc()
+}
+
+// RecordEnrichmentOrder counts one enrichment family order. outcome is ordered,
+// already_ordered, not_orderable, not_offered, worker_unavailable, limit_reached,
+// record_failed, or publish_failed.
+func (m *ScanMetrics) RecordEnrichmentOrder(family, outcome string) {
+	if m == nil || m.EnrichmentOrdersTotal == nil {
+		return
+	}
+	m.EnrichmentOrdersTotal.WithLabelValues(family, outcome).Inc()
 }
 
 // RecordScanAuthzDecision records a single scan-authorization decision.
