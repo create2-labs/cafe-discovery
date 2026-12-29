@@ -30,7 +30,7 @@ type ScanMetrics struct {
 	WalletLifecycleTotal *prometheus.CounterVec
 
 	// EnrichmentTransitionsTotal counts enrichment transitions posted by Discovery.
-	// Labels are source (trigger, lifecycle, abandon) and outcome; no identifier label.
+	// Labels are source (trigger, lifecycle, abandon, order) and outcome; no identifier label.
 	EnrichmentTransitionsTotal *prometheus.CounterVec
 
 	// EnrichmentOrdersTotal counts enrichment family orders by family and outcome.
