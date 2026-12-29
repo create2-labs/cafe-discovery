@@ -20,6 +20,7 @@ import (
 	postgresdb "cafe-discovery/pkg/postgres"
 	redisconn "cafe-discovery/pkg/redis"
 
+	enrichmentrequestv1 "github.com/create2-labs/cafe-contracts/discovery/enrichmentrequest/v1"
 	lifecyclev1 "github.com/create2-labs/cafe-contracts/discovery/scanlifecycle/v1"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/cors"
@@ -124,6 +125,22 @@ func NewContainer(cfgChain *config.ChainConfig) (*Container, error) {
 
 	// Initialize handlers (v1 GET/list/delete/pending via cafe-persistence internal/scan/v1).
 	discoveryHandler := handler.NewDiscoveryHandler(cfgChain, natsConn, planService, scannerPresence, userScanCache, scanClient, scanResultRepo, scanUsageLedgerRepo, scanClient, policyRef)
+	discoveryHandler.SetEnrichmentOrderer(service.NewEnrichmentOrderer(
+		cfgChain,
+		func(f enrichmentrequestv1.Family) bool {
+			return scannerPresence.HasScanner(service.EnrichmentPresenceKind(f))
+		},
+		func(userID, enrichmentID uuid.UUID) (repository.EnrichmentReservation, *service.PlanUsage, error) {
+			return planService.ReserveEnrichmentQuota(userID, enrichmentID, scanUsageLedgerRepo)
+		},
+		scanUsageLedgerRepo.ReleaseSuccessUsageByScanID,
+		scanClient.ApplyEnrichmentTransition,
+		func(subject string, payload any) error {
+			return nats.PublishJSONJetStream(natsConn, subject, payload)
+		},
+		metrics.Get().RecordEnrichmentOrder,
+		metrics.Get().RecordEnrichmentTransition,
+	))
 	tlsHandler := handler.NewTLSHandler(scanClient, scanClient, policyRef)
 	authHandler := handler.NewAuthHandler(authService, userScanCache)
 	cafeWalletHandler := handler.NewCafeWalletHandler(cafeWalletService)

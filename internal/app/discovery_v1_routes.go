@@ -42,11 +42,13 @@ func registerDiscoveryV1Routes(
 	if discovery != nil {
 		w.Get("/scans", discovery.ListDiscoveryV1WalletScans)
 		w.Get("/scans/:scan_id/cbom", discovery.GetDiscoveryV1WalletScanCBOM)
+		w.Post("/scans/:scan_id/enrichments", discovery.PostDiscoveryV1WalletScanEnrichments)
 		w.Get("/scans/:scan_id", discovery.GetDiscoveryV1WalletScan)
 		w.Delete("/scans/:scan_id", discovery.DeleteDiscoveryV1WalletScan)
 	} else {
 		w.Get("/scans", discoveryV1NotImplemented("GET "+discoveryroutes.WalletScans))
 		w.Get("/scans/:scan_id/cbom", discoveryV1NotImplemented("GET "+discoveryroutes.WalletScanCBOMByID(":scan_id")))
+		w.Post("/scans/:scan_id/enrichments", discoveryV1NotImplemented("POST "+discoveryroutes.WalletScans+"/:scan_id/enrichments"))
 		w.Get("/scans/:scan_id", discoveryV1NotImplemented("GET "+discoveryroutes.WalletScans+"/:scan_id"))
 		w.Delete("/scans/:scan_id", discoveryV1NotImplemented("DELETE "+discoveryroutes.WalletScans+"/:scan_id"))
 	}

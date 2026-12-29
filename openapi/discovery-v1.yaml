@@ -274,6 +274,59 @@ paths:
           description: Scan not found, not owner-scoped, not a completed-success execution, or not an eoa.
           $ref: "#/components/responses/NotFound"
 
+  /wallets/scans/{scan_id}/enrichments:
+    parameters:
+      - $ref: "#/components/parameters/ScanId"
+    post:
+      tags: [wallet-scans]
+      summary: Order enrichment families on a wallet scan
+      description: |
+        Orders each listed family on the latest completed scan of the address. A new family costs
+        one credit, whatever the number of chains it reads. A family already ordered on the scan is
+        returned as stored, with no new credit. The qualification of the address never changes. The
+        credit is consumed when the source answers on at least one chain and released when it
+        answers on none. Owner-scoped: another user's scan is indistinguishable from an unknown one.
+      operationId: orderWalletScanEnrichments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EnrichmentOrderRequest"
+      responses:
+        "200":
+          description: One enrichment per requested family, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EnrichmentOrderResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: The credit limit is reached (`plan_limit_reached`); nothing starts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            `ENRICHMENT_NOT_ORDERABLE` when the scan is not the latest completed scan of the address;
+            `FAMILY_NOT_OFFERED` when the family does not apply to the scan or has no source.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: The scan, the worker of the family, or the queue is unavailable; no credit is kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /tls/scans:
     get:
       tags: [tls-scans]
@@ -846,6 +899,26 @@ components:
           items:
             type: integer
             format: int64
+
+    EnrichmentOrderRequest:
+      type: object
+      required: [families]
+      properties:
+        families:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            $ref: "#/components/schemas/EnrichmentFamily"
+
+    EnrichmentOrderResponse:
+      type: object
+      required: [enrichments]
+      properties:
+        enrichments:
+          type: array
+          items:
+            $ref: "#/components/schemas/ScanEnrichment"
 
     ScanEnrichment:
       type: object

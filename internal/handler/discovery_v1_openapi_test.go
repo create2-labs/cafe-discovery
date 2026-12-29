@@ -167,3 +167,36 @@ func TestWalletScanResultV1MatchesOpenAPI(t *testing.T) {
 		}
 	}
 }
+
+func TestEnrichmentOrderOpenAPI(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("../../openapi/discovery-v1.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	post := yamlMap(t, yamlMap(t, yamlMap(t, doc, "paths"), "/wallets/scans/{scan_id}/enrichments"), "post")
+	if post["operationId"] != "orderWalletScanEnrichments" {
+		t.Fatalf("operationId = %v", post["operationId"])
+	}
+	responses := yamlMap(t, post, "responses")
+	for _, code := range []string{"200", "400", "401", "403", "404", "409", "503"} {
+		if _, ok := responses[code]; !ok {
+			t.Fatalf("response %s is missing", code)
+		}
+	}
+	schemas := yamlMap(t, yamlMap(t, doc, "components"), "schemas")
+	families := yamlMap(t, yamlMap(t, yamlMap(t, schemas, "EnrichmentOrderRequest"), "properties"), "families")
+	if families["minItems"] != 1 || families["uniqueItems"] != true {
+		t.Fatalf("families = %v", families)
+	}
+	if got := stringList(t, yamlMap(t, schemas, "EnrichmentOrderRequest")["required"]); !reflect.DeepEqual(got, []string{"families"}) {
+		t.Fatalf("request required = %v", got)
+	}
+	if got := stringList(t, yamlMap(t, schemas, "EnrichmentOrderResponse")["required"]); !reflect.DeepEqual(got, []string{"enrichments"}) {
+		t.Fatalf("response required = %v", got)
+	}
+}
