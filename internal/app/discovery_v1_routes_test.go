@@ -71,6 +71,16 @@ func TestDiscoveryV1Routes_WalletsScansNotCapturedAsPubKeyHash(t *testing.T) {
 	}
 	_ = respCbom.Body.Close()
 
+	order := httptest.NewRequest("POST", discoveryroutes.WalletScans+"/550e8400-e29b-41d4-a716-446655440000/enrichments", nil)
+	respOrder, err := app.Test(order, fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
+	if err != nil {
+		t.Fatalf("POST wallets/scans/:id/enrichments: %v", err)
+	}
+	if respOrder.StatusCode != fiber.StatusNotImplemented {
+		t.Fatalf("POST .../wallets/scans/:id/enrichments status = %d, want %d", respOrder.StatusCode, fiber.StatusNotImplemented)
+	}
+	_ = respOrder.Body.Close()
+
 	del := httptest.NewRequest("DELETE", discoveryroutes.WalletScans+"/"+"550e8400-e29b-41d4-a716-446655440000", nil)
 	respDel, err := app.Test(del, fiber.TestConfig{Timeout: 0, FailOnTimeout: false})
 	if err != nil {

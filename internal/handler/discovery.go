@@ -48,6 +48,8 @@ type DiscoveryHandler struct {
 	scanUsageLedger repository.ScanUsageLedgerRepository
 	scanPending     scanpending.Store
 	policyRef       policyref.Checker
+	// enrichmentOrderer serves the order route; nil answers 503.
+	enrichmentOrderer EnrichmentOrderService
 }
 
 // NewDiscoveryHandler creates a new discovery handler.
