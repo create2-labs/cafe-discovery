@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0](https://github.com/create2-labs/cafe-discovery/compare/v3.1.0...v3.2.0) (2026-12-29)
+
+
+### 🚀 Features
+
+* **api:** order enrichment families on a wallet scan ([#185](https://github.com/create2-labs/cafe-discovery/issues/185)) ([11748b6](https://github.com/create2-labs/cafe-discovery/commit/11748b68f26163222138b4cf7ee98d83a0e34c41))
+* **config:** declare the ordered enrichment families per chain ([#177](https://github.com/create2-labs/cafe-discovery/issues/177)) ([6492f3f](https://github.com/create2-labs/cafe-discovery/commit/6492f3fdb784ad715200256c490d9943a3667013))
+* **enrichment:** check, reserve, and record an enrichment order ([#182](https://github.com/create2-labs/cafe-discovery/issues/182)) ([4ce9e26](https://github.com/create2-labs/cafe-discovery/commit/4ce9e262da803e24152e6de4e83a6bc2b7d8fed5))
+* **enrichment:** map deployer lifecycle and abandon to credit commands ([#181](https://github.com/create2-labs/cafe-discovery/issues/181)) ([27ab1c6](https://github.com/create2-labs/cafe-discovery/commit/27ab1c6e31fd8da115faf10dfed34e2d65580dbf))
+* **enrichment:** publish an enrichment order and release its credit on failure ([#184](https://github.com/create2-labs/cafe-discovery/issues/184)) ([7ab1a45](https://github.com/create2-labs/cafe-discovery/commit/7ab1a45920001b76af35e260b7b7320a8a7e7004))
+* **plan:** count the credit of an ordered family in the ledger ([#180](https://github.com/create2-labs/cafe-discovery/issues/180)) ([f078476](https://github.com/create2-labs/cafe-discovery/commit/f0784765f273217e5b8d37074746dcba292d6052))
+* **scans:** offer the orderable families in the scan detail ([#178](https://github.com/create2-labs/cafe-discovery/issues/178)) ([ce6c109](https://github.com/create2-labs/cafe-discovery/commit/ce6c10915d87a164368009bfa4e126389507b1fe))
+
+
+### 🐞 Bug Fixes
+
+* **enrichment:** log the scan and enrichment ids when a credit releas… ([#183](https://github.com/create2-labs/cafe-discovery/issues/183)) ([b0be284](https://github.com/create2-labs/cafe-discovery/commit/b0be2842b4cbaff177677cb185d6d34194bbb9aa))
+* removed debug msg ([#174](https://github.com/create2-labs/cafe-discovery/issues/174)) ([4ba8cb3](https://github.com/create2-labs/cafe-discovery/commit/4ba8cb3e37098a9c413583471bbd2b1cb447ef57))
+
+
+### ✨ Polish
+
+* **plan:** remove the unused wallet-only slot methods of the ledger ([#179](https://github.com/create2-labs/cafe-discovery/issues/179)) ([159b5d8](https://github.com/create2-labs/cafe-discovery/commit/159b5d8feb844f64daf7e281641068438eb859bc))
+
 ## [3.1.0](https://github.com/create2-labs/cafe-discovery/compare/v3.0.0...v3.1.0) (2026-12-07)
 
 
